@@ -1,0 +1,18 @@
+node_modules/
+.env
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+.DS_Store
+
+# Aset lokal / rahasia yang tidak boleh ikut ter-publish
+.elips_test/
+test_iso/
+certs/
+.trae-html-share-packages/
+*.zip
+
+# Foto upload milik user (jangan di-publish; di server disimpan di disk persisten)
+public/uploads/*
+!public/uploads/.gitkeep

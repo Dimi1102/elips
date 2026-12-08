@@ -1,0 +1,32 @@
+# Render Blueprint untuk ElipS.
+# Cara pakai: push repo ke GitHub, lalu di Render pilih New > Blueprint dan pilih repo ini.
+# Catatan: disk persisten (data SQLite + foto upload) HANYA tersedia di paket berbayar (Starter ke atas),
+# bukan paket gratis. Tanpa disk, data akan hilang setiap restart/redeploy.
+
+services:
+  - type: web
+    name: elips
+    runtime: node
+    plan: starter
+    region: singapore
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DB_PATH
+        value: /var/data/elips.sqlite
+      - key: UPLOAD_DIR
+        value: /var/data/uploads
+      - key: HTTPS_PORT
+        value: "0"
+    disk:
+      name: elips-data
+      mountPath: /var/data
+      sizeGB: 1

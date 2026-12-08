@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#7860b9">
+    <meta name="description" content="ElipS adalah ruang jurnal pribadi: tulis diari, catat mood, simpan momen, dan lihat rekap mingguan. Semua datamu tersimpan di perangkatmu sendiri.">
+    <meta name="author" content="ElipS">
+    <meta name="application-name" content="ElipS">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="ElipS">
+    <meta property="og:locale" content="id_ID">
+    <meta property="og:title" content="ElipS — Your Personal Space">
+    <meta property="og:description" content="Ruang jurnal pribadi untuk menulis diari, mencatat mood, dan melihat rekap mingguan. Data tersimpan di perangkatmu sendiri.">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="ElipS — Your Personal Space">
+    <meta name="twitter:description" content="Ruang jurnal pribadi untuk menulis diari, mencatat mood, dan melihat rekap mingguan. Data tersimpan di perangkatmu sendiri.">
+    <title>ElipS — Your Personal Space</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="elips41.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+    <!-- LOGIN -->
+    <section id="authScreen" class="auth-screen">
+        <div class="auth-bg" aria-hidden="true">
+            <span class="auth-blob auth-blob-a"></span>
+            <span class="auth-blob auth-blob-b"></span>
+            <span class="auth-blob auth-blob-c"></span>
+        </div>
+        <div class="auth-card">
+            <div class="auth-head">
+                <div class="logo"><span class="logo-glyph" aria-hidden="true"></span><span class="logo-text">ElipS</span><span class="logo-dot">.</span></div>
+                <p class="subtitle">A little space to understand yourself.</p>
+            </div>
+
+            <div id="registerFields" class="hidden">
+                <input id="registerName" placeholder="Nama kamu" autocomplete="username">
+                <input id="registerPassword" type="password" placeholder="Buat password" autocomplete="new-password">
+                <input id="confirmPassword" type="password" placeholder="Konfirmasi password" autocomplete="new-password">
+                <button onclick="register()">Buat Akun</button>
+                <p class="switch-auth">Sudah punya akun? <a onclick="showLogin()">Masuk</a></p>
+            </div>
+
+            <div id="loginFields">
+                <input id="loginName" placeholder="Nama kamu" autocomplete="username">
+                <input id="loginPassword" type="password" placeholder="Password" autocomplete="current-password">
+                <button onclick="login()">Masuk</button>
+                <p class="switch-auth">Pertama kali di ElipS? <a onclick="showRegister()">Daftar</a></p>
+            </div>
+
+            <p id="authMessage" class="message"></p>
+        </div>
+        <p class="auth-foot">ElipS · ruang kecil untuk dirimu</p>
+    </section>
+
+    <!-- INTRO -->
+    <section id="introScreen" class="intro-screen hidden">
+        <div class="intro-content">
+            <div class="intro-wall" id="introWall" aria-hidden="true">
+                <span class="iw-mark iw-top"></span>
+                <span class="iw-mark iw-bottom"></span>
+                <span class="iw-mark iw-left"></span>
+                <span class="iw-mark iw-right"></span>
+                <span class="iw-hand iw-hour" id="iwHour"></span>
+                <span class="iw-hand iw-minute" id="iwMinute"></span>
+                <span class="iw-hand iw-second" id="iwSecond"></span>
+                <span class="iw-cap"></span>
+            </div>
+            <div class="intro-logo"><span class="logo-glyph logo-glyph-lg" aria-hidden="true"></span><span class="logo-text">ElipS</span><span class="logo-dot">.</span></div>
+            <div class="intro-clock" id="introClock">00:00</div>
+            <p>Take a moment. You're here.</p>
+        </div>
+    </section>
+
+    <!-- APPLICATION -->
+    <div id="app" class="app hidden">
+
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-resizer" id="sidebarResizer" title="Geser untuk mengubah lebar"></div>
+            <div class="logo"><span class="logo-glyph" aria-hidden="true"></span><span class="logo-text">ElipS</span><span class="logo-dot">.</span></div>
+            <p class="side-caption">YOUR PERSONAL SPACE</p>
+
+            <nav>
+                <button title="Home" class="nav-item active" data-page="home">⌂ <span>Home</span></button>
+                <button title="My Diary" class="nav-item" data-page="diary">▤ <span>My Diary</span></button>
+                <button title="Daily Journal" class="nav-item" data-page="journal">◷ <span>Daily Journal</span></button>
+                <button title="Calendar" class="nav-item" data-page="calendar">▦ <span>Calendar</span></button>
+                <button title="Mood Tracker" class="nav-item" data-page="mood">☻ <span>Mood Tracker</span></button>
+                <button title="Ruang Curhat" class="nav-item" data-page="vent">♡ <span>Ruang Curhat</span></button>
+                <button title="Music" class="nav-item" data-page="music">♫ <span>Music</span></button>
+                <button title="Weekly Recap" class="nav-item" data-page="recap">✧ <span>Weekly Recap</span></button>
+                <button title="My Profile" class="nav-item" data-page="profile">♙ <span>My Profile</span></button>
+                <button title="Settings" class="nav-item" data-page="settings">⚙ <span>Settings</span></button>
+            </nav>
+
+            <div class="sidebar-bottom">
+                <div class="user-mini">
+                    <div class="avatar" id="sidebarAvatar">E</div>
+                    <div>
+                        <strong id="sidebarName">User</strong>
+                        <small>Your private space</small>
+                    </div>
+                </div>
+                <button class="logout" onclick="logout()">Keluar ↗</button>
+            </div>
+        </aside>
+
+        <main class="main-content">
+
+            <!-- HOME -->
+            <section id="home" class="page active-page">
+                <header class="topbar">
+                    <span id="todayDate"></span>
+                    <button class="profile-button" onclick="navigate('profile')">◉ Profile</button>
+                </header>
+
+                <div class="welcome">
+                    <span class="eyebrow">A NEW DAY, A NEW PAGE</span>
+                    <h1>Welcome back,<br><span id="welcomeName">Friend</span>.</h1>
+                    <p>Whatever today brings, you have a space to let it out.</p>
+                </div>
+
+                <div class="home-grid">
+                    <article class="feature-card diary-card" onclick="navigate('diary')">
+                        <span class="feature-icon">✎</span>
+                        <span class="eyebrow">EXPRESS YOURSELF</span>
+                        <h2>My Diary</h2>
+                        <p>Let your thoughts find their own words.</p>
+                        <span class="card-arrow">↗</span>
+                    </article>
+
+                    <article class="feature-card journal-card" onclick="navigate('journal')">
+                        <span class="feature-icon">◷</span>
+                        <span class="eyebrow">MAKE IT COUNT</span>
+                        <h2>Daily Journal</h2>
+                        <p>Organize your day, one little step at a time.</p>
+                        <span class="card-arrow">↗</span>
+                    </article>
+
+                    <article class="feature-card mood-card" onclick="navigate('mood')">
+                        <span class="feature-icon">☻</span>
+                        <span class="eyebrow">CHECK IN WITH YOURSELF</span>
+                        <h2>Mood Tracker</h2>
+                        <p>How are you feeling today?</p>
+                        <span class="card-arrow">↗</span>
+                    </article>
+
+                    <article class="feature-card music-card" onclick="navigate('music')">
+                        <span class="feature-icon">♫</span>
+                        <span class="eyebrow">FIND YOUR MOMENT</span>
+                        <h2>Music</h2>
+                        <p>A little soundtrack for your day.</p>
+                        <span class="card-arrow">↗</span>
+                    </article>
+                </div>
+
+                <div class="quote-card">
+                    <div class="quote-text">
+                        <span class="eyebrow">A LITTLE REMINDER</span>
+                        <h2 id="dailyQuote">You don't have to figure everything out today.</h2>
+                        <p>Take it one day at a time.</p>
+                    </div>
+                    <div class="quote-visual">
+                        <img id="quoteImage" alt="" loading="lazy">
+                    </div>
+                </div>
+            </section>
+
+            <!-- MY DIARY -->
+            <section id="diary" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">YOUR PRIVATE CORNER</span>
+                    <h1>My Diary<span>.</span></h1>
+                    <p>A place where you can be completely yourself.</p>
+                </div>
+
+                <div class="ribbon" id="diaryRibbon" role="toolbar" aria-label="Format tulisan">
+                    <div class="ribbon-group">
+                        <select class="ribbon-select" id="ribbonBlock" onchange="ribbonBlock(this.value)" title="Gaya paragraf">
+                            <option value="p">Teks biasa</option>
+                            <option value="h2">Judul</option>
+                            <option value="h3">Subjudul</option>
+                        </select>
+                    </div>
+                    <div class="ribbon-group">
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('bold')" title="Tebal (Ctrl+B)"><b>B</b></button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('italic')" title="Miring (Ctrl+I)"><i>I</i></button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('underline')" title="Garis bawah (Ctrl+U)"><u>U</u></button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('strikeThrough')" title="Coret"><s>S</s></button>
+                    </div>
+                    <div class="ribbon-group">
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('insertUnorderedList')" title="Daftar poin">•≡</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('insertOrderedList')" title="Daftar angka">1≡</button>
+                    </div>
+                    <div class="ribbon-group">
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('justifyLeft')" title="Rata kiri">⬅</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('justifyCenter')" title="Rata tengah">↔</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('justifyRight')" title="Rata kanan">➡</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('justifyFull')" title="Rata kanan-kiri">☰</button>
+                    </div>
+                    <div class="ribbon-group">
+                        <label class="ribbon-color" title="Warna teks"><span>A</span><input type="color" value="#7860b9" onchange="ribbonColor('foreColor', this.value)"></label>
+                        <label class="ribbon-color" title="Sorotan"><span>▨</span><input type="color" value="#ffe9a8" onchange="ribbonColor('hiliteColor', this.value)"></label>
+                    </div>
+                    <div class="ribbon-group">
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('removeFormat')" title="Hapus format">Tx</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('undo')" title="Urungkan">↺</button>
+                        <button type="button" onmousedown="ribbonKeep(event)" onclick="ribbonCmd('redo')" title="Ulangi">↻</button>
+                    </div>
+                </div>
+
+                <div class="paper-toolbar">
+                    <div class="pt-group">
+                        <span class="pt-label">Gaya</span>
+                        <select id="diaryPaperStyle" onchange="changePaperStyle('diary', this.value)">
+                            <option value="plain">Putih polos</option>
+                            <option value="grid">Kotak-kotak</option>
+                            <option value="lined" selected>Bergaris</option>
+                            <option value="dots">Titik-titik</option>
+                            <option value="cream">Krem</option>
+                        </select>
+                    </div>
+                    <div class="pt-swatches" title="Warna dasar">
+                        <button type="button" class="swatch" style="--sw:#fffdf8" onclick="applyPaperPreset('diary','#fffdf8','#e6ddd1')" aria-label="Putih"></button>
+                        <button type="button" class="swatch" style="--sw:#fff4d6" onclick="applyPaperPreset('diary','#fff4d6','#ecd9ad')" aria-label="Krem"></button>
+                        <button type="button" class="swatch" style="--sw:#f3edff" onclick="applyPaperPreset('diary','#f3edff','#d8c9f2')" aria-label="Lavender"></button>
+                        <button type="button" class="swatch" style="--sw:#eafaf1" onclick="applyPaperPreset('diary','#eafaf1','#bfe6d1')" aria-label="Mint"></button>
+                        <button type="button" class="swatch" style="--sw:#eaf6ff" onclick="applyPaperPreset('diary','#eaf6ff','#c2ddf1')" aria-label="Langit"></button>
+                        <button type="button" class="swatch" style="--sw:#fff0f4" onclick="applyPaperPreset('diary','#fff0f4','#f2c8d6')" aria-label="Mawar"></button>
+                        <button type="button" class="swatch" style="--sw:#1f192b" onclick="applyPaperPreset('diary','#1f192b','#3b3153')" aria-label="Malam"></button>
+                    </div>
+                    <label class="pt-color">Warna
+                        <input type="color" id="diaryPaperBg" value="#fffdf8" onchange="changePaperColor('diary','bg',this.value)">
+                    </label>
+                    <label class="pt-color">Garis
+                        <input type="color" id="diaryPaperLine" value="#e6ddd1" onchange="changePaperColor('diary','line',this.value)">
+                    </label>
+                    <label class="pt-upload">Foto
+                        <input type="file" accept="image/*" onchange="uploadPaperPhoto(this)">
+                    </label>
+                    <label class="pt-size">Ukuran
+                        <input type="range" id="photoSize" min="90" max="320" value="160" oninput="resizePaperPhoto(this.value)">
+                    </label>
+                </div>
+                <div class="paper" id="diaryPaper">
+                    <div id="paperPhoto" class="paper-photo hidden">
+                        <img id="paperPhotoImg" alt="">
+                        <button type="button" onclick="removePaperPhoto()">×</button>
+                    </div>
+                    <div class="paper-header">
+                        <span id="diaryDate"></span>
+                        <span>Dear Diary,</span>
+                    </div>
+                    <input id="diaryTitle" class="diary-title" placeholder="Give your story a title...">
+                    <div id="diaryContent" class="diary-writing" contenteditable="true" data-placeholder="Start writing whatever is on your mind..." spellcheck="false"></div>
+                    <div class="paper-footer">
+                        <span id="wordCount">0 words</span>
+                        <button onclick="saveDiary()">Save Entry ↗</button>
+                    </div>
+                </div>
+
+                <div class="section-title">
+                    <h2>Previous Stories</h2>
+                    <button type="button" class="ghost-button lock-btn" id="diaryLockBtn" onclick="openDiaryLock()">🔒 Buka Riwayat</button>
+                </div>
+                <div id="diaryHistory" class="history-list"></div>
+            </section>
+
+            <!-- DAILY JOURNAL -->
+            <section id="journal" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">PLAN YOUR LITTLE STEPS</span>
+                    <h1>Daily Journal<span>.</span></h1>
+                    <p>Small plans can make a meaningful day.</p>
+                </div>
+
+                <div class="paper-toolbar">
+                    <div class="pt-group">
+                        <span class="pt-label">Gaya halaman</span>
+                        <select id="journalPaperStyle" onchange="changePaperStyle('journal', this.value)">
+                            <option value="plain">Putih polos</option>
+                            <option value="grid">Kotak-kotak</option>
+                            <option value="lined" selected>Bergaris</option>
+                            <option value="dots">Titik-titik</option>
+                            <option value="cream">Krem</option>
+                        </select>
+                    </div>
+                    <div class="pt-swatches" title="Warna dasar">
+                        <button type="button" class="swatch" style="--sw:#fffdf8" onclick="applyPaperPreset('journal','#fffdf8','#e6ddd1')" aria-label="Putih"></button>
+                        <button type="button" class="swatch" style="--sw:#fff4d6" onclick="applyPaperPreset('journal','#fff4d6','#ecd9ad')" aria-label="Krem"></button>
+                        <button type="button" class="swatch" style="--sw:#f3edff" onclick="applyPaperPreset('journal','#f3edff','#d8c9f2')" aria-label="Lavender"></button>
+                        <button type="button" class="swatch" style="--sw:#eafaf1" onclick="applyPaperPreset('journal','#eafaf1','#bfe6d1')" aria-label="Mint"></button>
+                        <button type="button" class="swatch" style="--sw:#eaf6ff" onclick="applyPaperPreset('journal','#eaf6ff','#c2ddf1')" aria-label="Langit"></button>
+                        <button type="button" class="swatch" style="--sw:#fff0f4" onclick="applyPaperPreset('journal','#fff0f4','#f2c8d6')" aria-label="Mawar"></button>
+                        <button type="button" class="swatch" style="--sw:#1f192b" onclick="applyPaperPreset('journal','#1f192b','#3b3153')" aria-label="Malam"></button>
+                    </div>
+                    <label class="pt-color">Warna
+                        <input type="color" id="journalPaperBg" value="#fffdf8" onchange="changePaperColor('journal','bg',this.value)">
+                    </label>
+                    <label class="pt-color">Garis
+                        <input type="color" id="journalPaperLine" value="#e6ddd1" onchange="changePaperColor('journal','line',this.value)">
+                    </label>
+                </div>
+
+                <div class="journal-date-card">
+                    <div>
+                        <span class="eyebrow">TODAY'S DATE</span>
+                        <h2 id="journalDate"></h2>
+                    </div>
+                    <div class="journal-day-icon">◷</div>
+                </div>
+
+                <div class="journal-layout">
+                    <div class="panel">
+                        <h2>Add a reminder</h2>
+                        <p>What would you like to get done?</p>
+                        <input id="taskName" placeholder="Write your activity...">
+                        <div class="input-row">
+                            <input id="taskTime" type="time">
+                            <select id="taskPriority">
+                                <option value="Normal">Normal</option>
+                                <option value="Important">Important</option>
+                            </select>
+                        </div>
+                        <button class="primary-button" onclick="addTask()">Add Reminder +</button>
+                    </div>
+
+                    <div class="panel">
+                        <h2>Today's Schedule</h2>
+                        <div id="taskList" class="task-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- CALENDAR -->
+            <section id="calendar" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">YOUR LITTLE MEMORIES</span>
+                    <h1>Calendar<span>.</span></h1>
+                    <p>Every day holds a story.</p>
+                </div>
+                <div class="calendar-panel">
+                    <div class="calendar-header">
+                        <button onclick="changeMonth(-1)">←</button>
+                        <h2 id="calendarMonth"></h2>
+                        <button onclick="changeMonth(1)">→</button>
+                    </div>
+                    <div class="calendar-grid" id="calendarGrid"></div>
+                </div>
+                <div id="calendarDetail" class="panel calendar-detail">
+                    Choose a date to explore your memories.
+                </div>
+            </section>
+
+            <!-- MOOD -->
+            <section id="mood" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">HOW ARE YOU, REALLY?</span>
+                    <h1>Mood Tracker<span>.</span></h1>
+                    <p>All feelings deserve a little attention.</p>
+                </div>
+
+                <div class="panel mood-panel">
+                    <h2>How are you feeling today?</h2>
+                    <div class="mood-options">
+                        <button onclick="selectMood('Happy','☀️', this)">☀️<small>Happy</small></button>
+                        <button onclick="selectMood('Calm','🌿', this)">🌿<small>Calm</small></button>
+                        <button onclick="selectMood('Okay','☁️', this)">☁️<small>Okay</small></button>
+                        <button onclick="selectMood('Sad','🌧️', this)">🌧️<small>Sad</small></button>
+                        <button onclick="selectMood('Tired','🌙', this)">🌙<small>Tired</small></button>
+                    </div>
+                    <textarea id="moodNote" placeholder="Would you like to tell yourself something?"></textarea>
+                    <button class="primary-button" onclick="saveMood()">Save Today's Mood</button>
+                </div>
+
+                <div class="section-title"><h2>Your Mood History</h2></div>
+                <div id="moodHistory" class="history-list"></div>
+            </section>
+
+            <!-- RUANG CURHAT -->
+            <section id="vent" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">RUANG AMAN UNTUKMU</span>
+                    <h1>Ruang Curhat<span>.</span></h1>
+                    <p>Nggak perlu rapi, nggak perlu sopan. Keluarkan saja semuanya di sini.</p>
+                </div>
+
+                <div class="vent-switch41" id="ventSwitch41" role="tablist">
+                    <button type="button" class="vent-tab41 active" data-vent-tab="vent">🫗 Luapkan</button>
+                    <button type="button" class="vent-tab41" data-vent-tab="burn">🔥 Ruang Lepas</button>
+                    <button type="button" class="vent-tab41" data-vent-tab="doodle">✎ Corat-coret</button>
+                    <button type="button" class="vent-tab41" data-vent-tab="insight">✦ Insight Emosi</button>
+                </div>
+
+                <!-- LUAPKAN (VENT MODE) -->
+                <div class="vent-panel41" data-vent-panel="vent">
+                    <div class="panel vent-panel-inner41">
+                        <h2>Tuang semuanya, sepuasnya</h2>
+                        <p>Nggak ada judul, nggak ada mood yang wajib. Tulis bebas. Kalau mau, simpan jadi cerita di Diari; kalau tidak, cukup lepas saja.</p>
+                        <textarea id="ventInput" class="vent-input41" placeholder="Aku sedang merasa..." spellcheck="false"></textarea>
+                        <div class="vent-foot41">
+                            <span class="vent-count41" id="ventCount41">0 kata</span>
+                            <div class="vent-actions41">
+                                <button type="button" class="ghost-button" onclick="discardVent41()">Lepas tanpa simpan</button>
+                                <button type="button" class="primary-button" onclick="saveVentAsDiary41()">Simpan ke Diari</button>
+                            </div>
+                        </div>
+                        <p class="vent-empathy41" id="ventEmpathy41"></p>
+                    </div>
+                </div>
+
+                <!-- RUANG LEPAS (BAKAR) -->
+                <div class="vent-panel41 hidden" data-vent-panel="burn">
+                    <div class="panel vent-panel-inner41">
+                        <h2>Ruang Lepas</h2>
+                        <p class="burn-panel-hint41">Tulis, unggah foto/video, atau rekam suaramu yang ingin dilepaskan. Setelah kamu bakar, semuanya hilang — nggak disimpan di mana pun.</p>
+                        <div class="burn-stage41" id="burnStage41">
+                            <div class="burn-content41" id="burnContent41">
+                                <div class="burn-media41 hidden" id="burnMedia41"></div>
+                                <textarea id="burnInput" class="vent-input41 burn-input41" placeholder="Hal yang mau aku lepas hari ini..." spellcheck="false"></textarea>
+                            </div>
+                            <canvas class="burn-fire41" id="burnFire41" aria-hidden="true"></canvas>
+                            <div class="burn-embers41" aria-hidden="true"></div>
+                        </div>
+                        <div class="burn-tools41">
+                            <label class="burn-upload41">
+                                📎 Unggah foto / video / audio
+                                <input type="file" id="burnFile41" accept="image/*,video/*,audio/*" onchange="loadBurnMedia41(this)">
+                            </label>
+                            <button type="button" class="ghost-button hidden" id="burnRemoveMedia41" onclick="removeBurnMedia41()">Hapus media</button>
+                        </div>
+                        <div class="vent-foot41">
+                            <span class="vent-count41" id="burnCount41">0 kata</span>
+                            <button type="button" class="primary-button burn-btn41" onclick="burnVent41()">🔥 Bakar &amp; Lepaskan</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- CORAT-CORET (DOODLE) -->
+                <div class="vent-panel41 hidden" data-vent-panel="doodle">
+                    <div class="panel vent-panel-inner41">
+                        <h2>Corat-coret</h2>
+                        <p>Nggak semua perasaan harus jadi kata. Kadang cukup digambar.</p>
+                        <div class="doodle-tools41">
+                            <div class="doodle-brushes41" id="doodleBrushes41"></div>
+                            <div class="doodle-colors41" id="doodleColors41"></div>
+                            <div class="doodle-tool-row41">
+                                <label class="doodle-size41">Tebal
+                                    <input type="range" id="doodleSize41" min="2" max="40" value="6">
+                                </label>
+                                <label class="doodle-size41">Opasitas
+                                    <input type="range" id="doodleOpacity41" min="10" max="100" value="100">
+                                </label>
+                                <button type="button" class="ghost-button" id="doodleEraser41" onclick="toggleDoodleEraser41()">Penghapus</button>
+                                <button type="button" class="ghost-button" id="doodleUndo41" onclick="undoDoodle41()">↶ Undo</button>
+                                <button type="button" class="ghost-button" id="doodleRedo41" onclick="redoDoodle41()">↷ Redo</button>
+                            </div>
+                            <div class="doodle-tool-row41">
+                                <span class="doodle-bg-label41">Latar</span>
+                                <div class="doodle-bg-swatches41" id="doodleBgs41"></div>
+                                <button type="button" class="ghost-button" onclick="clearDoodle41()">Bersihkan</button>
+                                <button type="button" class="primary-button" onclick="downloadDoodle41()">Unduh PNG</button>
+                            </div>
+                        </div>
+                        <canvas id="doodleCanvas41" class="doodle-canvas41" width="1200" height="750"></canvas>
+                    </div>
+                </div>
+
+                <!-- INSIGHT EMOSI -->
+                <div class="vent-panel41 hidden" data-vent-panel="insight">
+                    <div id="ventInsight41" class="vent-insight41">
+                        <p>Memuat insight...</p>
+                    </div>
+                </div>
+
+                <!-- HOTLINE BANTUAN -->
+                <div class="panel vent-hotline41" id="ventHotline41">
+                    <span class="eyebrow">BANTUAN DARURAT</span>
+                    <h2>Kalau kamu butuh bantuan segera</h2>
+                    <p>ElipS bukan pengganti bantuan profesional. Kalau kamu merasa dalam bahaya, sedih yang berat, atau punya pikiran untuk menyakiti diri, tolong hubungi bantuan berikut.</p>
+                    <div class="hotline-list41" id="hotlineList41"></div>
+                    <p class="hotline-note41">Nomor bisa berubah dari waktu ke waktu. Untuk keadaan darurat langsung, hubungi <strong>112</strong> atau orang terdekat yang kamu percaya.</p>
+                </div>
+            </section>
+
+            <!-- MUSIC -->
+            <section id="music" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">SOUNDTRACK OF YOUR MOMENT</span>
+                    <h1>Music<span>.</span></h1>
+                    <p>Let the music accompany your thoughts.</p>
+                </div>
+
+                <div class="music-banner">
+                    <span class="eyebrow">TAKE A BREATH</span>
+                    <h2>Find your own rhythm.</h2>
+                    <p>Choose a playlist that matches your moment.</p>
+
+                <!-- FLOATING MINI PLAYER LAUNCHER -->
+                <div class="panel music-trigger-panel" style="margin-top:20px; display:flex; align-items:center; justify-content:space-between; gap:16px;">
+                    <div>
+                        <span class="eyebrow">PEMUTAR MELAYANG</span>
+                        <h2>Buka Layar Musik Kecil (Mini Player)</h2>
+                        <p>Putar musik santai di pojok layar yang tetap ada saat kamu membuka file atau berpindah halaman.</p>
+                    </div>
+                    <button type="button" class="primary-button" style="width:auto; padding:12px 24px;" onclick="openMusicMiniPlayer()">Buka Mini Player ♫</button>
+                </div>
+                </div>
+
+                <div class="music-grid" id="musicGrid41">
+                    <button type="button" class="music-card41" data-music-query="lofi chill" data-music-title="Lo-fi &amp; Chill">♫<h3>Lo-fi &amp; Chill</h3><p>For a quiet moment</p></button>
+                    <button type="button" class="music-card41" data-music-query="acoustic playlist" data-music-title="Acoustic">♪<h3>Acoustic</h3><p>For gentle feelings</p></button>
+                    <button type="button" class="music-card41" data-music-query="ambient music" data-music-title="Ambient">♬<h3>Ambient</h3><p>For a little focus</p></button>
+                    <button type="button" class="music-card41" data-music-query="relaxing instrumental music" data-music-title="Instrumental">♫<h3>Instrumental</h3><p>For slow afternoons</p></button>
+                    <button type="button" class="music-card41" data-music-query="lofi" data-music-title="YouTube Music">▶<h3>YouTube Music</h3><p>Lofi di YouTube Music</p></button>
+                    <button type="button" class="music-card41" data-music-query="chill" data-music-title="SoundCloud">☁<h3>SoundCloud</h3><p>Chill &amp; indie</p></button>
+                </div>
+
+                <div class="section-title"><h2>Buka aplikasi</h2></div>
+                <p class="app-note">Beberapa aplikasi hanya terbuka jika terpasang di perangkatmu. Kalau tidak terbuka, gunakan versi webnya.</p>
+                <div class="app-launcher">
+                    <button type="button" onclick="openApp('spotify:')"><span>🟢</span>Spotify App</button>
+                    <button type="button" onclick="openApp('https://music.youtube.com')"><span>🎧</span>YouTube Music</button>
+                    <button type="button" onclick="openApp('https://www.youtube.com')"><span>📺</span>YouTube</button>
+                    <button type="button" onclick="openApp('microsoft-edge:https://music.youtube.com')"><span>🌊</span>Microsoft Edge</button>
+                    <button type="button" onclick="openApp('https://brave.com/download/')"><span>🦁</span>Brave</button>
+                    <button type="button" onclick="openApp('https://open.spotify.com')"><span>💚</span>Spotify Web</button>
+                    <button type="button" onclick="openApp('https://music.apple.com')"><span>🍎</span>Apple Music</button>
+                </div>
+            </section>
+
+            <!-- WEEKLY RECAP -->
+            <section id="recap" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">LOOK BACK, GENTLY</span>
+                    <h1>Weekly Recap<span>.</span></h1>
+                    <p>A little reflection on the words you've written.</p>
+                </div>
+
+                <div class="panel weekly-summary">
+                    <span class="eyebrow">MINGGU INI</span>
+                    <h2 id="weeklySummaryTitle">Ringkasan ceritamu</h2>
+                    <p id="weeklySummaryText"></p>
+                </div>
+
+                <div class="recap-stats">
+                    <div class="panel"><span>Diary entries</span><h2 id="recapEntries">0</h2></div>
+                    <div class="panel"><span>Words written</span><h2 id="recapWords">0</h2></div>
+                    <div class="panel"><span>Tasks completed</span><h2 id="recapTasks">0</h2></div>
+                </div>
+                <div class="panel" id="recentPanel">
+                    <h2>Your recent reflections</h2>
+                    <div id="recapContent"></div>
+                </div>
+            </section>
+
+            <!-- PROFILE -->
+            <section id="profile" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">GET TO KNOW YOURSELF</span>
+                    <h1>My Profile<span>.</span></h1>
+                    <p>Your space, your identity.</p>
+                </div>
+
+                <div class="panel profile-panel">
+                    <div class="profile-cover" id="profileCover">
+                        <span class="profile-cover-hint">Background profil</span>
+                        <div class="profile-cover-actions">
+                            <label class="profile-cover-btn">
+                                Ganti foto
+                                <input type="file" id="coverInput" accept="image/*" onchange="uploadCover(this)">
+                            </label>
+                            <button class="profile-cover-remove hidden" id="coverRemove" onclick="removeCover()">Hapus</button>
+                        </div>
+                    </div>
+                    <div class="cover-adjust hidden" id="coverAdjust">
+                        <label>Ukuran <input type="range" id="coverScale" min="100" max="220" value="100" oninput="adjustCover('scale', this.value)"></label>
+                        <label>Posisi <input type="range" id="coverPos" min="0" max="100" value="50" oninput="adjustCover('pos', this.value)"></label>
+                    </div>
+                    <div class="profile-avatar-wrap">
+                        <div class="profile-avatar" id="profileAvatar">E</div>
+                        <label class="avatar-edit" title="Ganti foto profil">
+                            <input type="file" id="avatarInput" accept="image/*" onchange="uploadAvatar(this)">
+                            <span>✎</span>
+                        </label>
+                        <button type="button" class="avatar-remove hidden" id="avatarRemove" onclick="removeAvatar()" title="Hapus foto profil">×</button>
+                    </div>
+                    <label class="avatar-change">Ganti foto profil
+                        <input type="file" accept="image/*" onchange="uploadAvatar(this)">
+                    </label>
+                    <h2 id="profileDisplayName"></h2>
+                    <p>ElipS Member</p>
+                    <label>Display Name</label>
+                    <input id="profileName" placeholder="Your name">
+                    <label>Birthday</label>
+                    <input id="profileBirthday" type="date">
+                    <button class="primary-button" onclick="saveProfile()">Save Profile</button>
+                </div>
+            </section>
+
+            <!-- SETTINGS -->
+            <section id="settings" class="page">
+                <div class="page-heading">
+                    <span class="eyebrow">MAKE IT YOURS</span>
+                    <h1>Settings<span>.</span></h1>
+                    <p>Adjust your personal space.</p>
+                </div>
+
+                <div class="panel settings-panel">
+                    <h2>Appearance</h2>
+                    <label>Choose your theme</label>
+                    <select id="themeSelect" onchange="changeTheme(this.value)">
+                        <option value="light">Light</option>
+                        <option value="dark">Dark</option>
+                        <option value="lavender">Lavender</option>
+                        <option value="cream">Cream</option>
+                        <option value="ocean">Ocean</option>
+                        <option value="forest">Forest</option>
+                        <option value="sunset">Sunset</option>
+                        <option value="rose">Rose</option>
+                        <option value="midnight">Midnight</option>
+                        <option value="noir">Noir</option>
+                        <option value="plum">Plum</option>
+                        <option value="nebula">Nebula</option>
+                        <option value="oceanic">Oceanic</option>
+                        <option value="ember">Ember</option>
+                        <option value="forest-night">Forest Night</option>
+                    </select>
+
+                    <h2>Language</h2>
+                    <label>Display language</label>
+                    <select id="langSelect" onchange="changeLanguage(this.value)">
+                        <option value="id">Bahasa Indonesia</option>
+                        <option value="en">English</option>
+                        <option value="es">Español</option>
+                        <option value="ja">日本語</option>
+                    </select>
+
+                    <h2>Teman ElipS</h2>
+                    <label>Karakter pendamping</label>
+                    <label class="toggle-row">
+                        <input type="checkbox" id="companionPerm" checked onchange="setCompanionPermission(this.checked)">
+                        <span>Izinkan maskot membaca dan merespons tulisanku</span>
+                    </label>
+                    <select id="companionSelect" onchange="changeCompanion(this.value)">
+                        <option value="elips">Elpy · Lavender</option>
+                        <option value="mint">Momo · Mint</option>
+                        <option value="peach">Peachy · Peach</option>
+                        <option value="sky">Sora · Sky</option>
+                        <option value="rose">Lulu · Rose</option>
+                        <option value="gold">Nova · Gold</option>
+                        <option value="off">Sembunyikan</option>
+                    </select>
+
+                    <label>Nama panggilan teman</label>
+                    <div class="inline-field">
+                        <input id="companionName" maxlength="18" placeholder="Contoh: Elpy" autocomplete="off"
+                            onkeydown="if(event.key==='Enter'){event.preventDefault();saveCompanionName();}">
+                        <button type="button" class="primary-button" onclick="saveCompanionName()">Simpan</button>
+                    </div>
+
+                    <h2>Account Security</h2>
+                    <input id="newPassword" type="password" placeholder="New password">
+                    <input id="confirmNewPassword" type="password" placeholder="Confirm new password">
+                    <button class="primary-button" onclick="changePassword()">Update Password</button>
+                </div>
+            </section>
+
+            <footer>Made with care. <span>ElipS © 2026</span></footer>
+        </main>
+
+        <!-- QUICK THOUGHTS (floating) -->
+        <div class="qt-widget">
+            <div id="qtPanel" class="qt-panel hidden" role="dialog" aria-label="Quick Thoughts">
+                <div class="qt-panel-head">
+                    <div class="qt-tabs">
+                        <button type="button" class="qt-tab active" data-qt-tab="write" onclick="switchThoughtTab('write')">Tulis</button>
+                        <button type="button" class="qt-tab" data-qt-tab="history" onclick="switchThoughtTab('history')">Riwayat</button>
+                    </div>
+                    <button type="button" class="qt-close" onclick="closeQuickThoughts()" aria-label="Tutup">×</button>
+                </div>
+
+                <div id="qtWriteView" class="qt-view">
+                    <textarea id="thoughtInput" maxlength="280" placeholder="Tulis satu pikiran singkat..."></textarea>
+                    <div class="qt-foot">
+                        <span class="qt-count" id="thoughtCount">0/280</span>
+                        <button class="primary-button" onclick="saveThought()">Simpan</button>
+                    </div>
+                </div>
+
+                <div id="qtHistoryView" class="qt-view hidden">
+                    <div id="thoughtHistory" class="thought-history"></div>
+                </div>
+            </div>
+
+            <button id="qtFab" class="qt-fab" type="button" onclick="toggleQuickThoughts()" title="Catatan kilat" aria-label="Catatan kilat">
+                <span class="qt-fab-glyph">✦</span>
+                <span class="qt-fab-ring"></span>
+            </button>
+        </div>
+
+        <!-- FLOATING MUSIC MINI PLAYER -->
+        <div id="musicMiniPlayerWidget" class="music-mini-widget hidden">
+            <div id="musicMiniPanel" class="music-mini-panel hidden" role="dialog" aria-label="Music Mini Player">
+                <div class="mmp-head">
+                    <div class="mmp-title-wrap">
+                        <span class="mmp-icon">♫</span>
+                        <div>
+                            <strong>ElipS Music Lounge</strong>
+                            <small id="mmpTrackName">Pilih suasana atau lagu</small>
+                        </div>
+                    </div>
+                    <div class="mmp-head-actions">
+                        <button type="button" class="mmp-minimize" onclick="minimizeMusicMiniPlayer()" title="Sembunyikan player" aria-label="Minimize">_</button>
+                        <button type="button" class="mmp-close" onclick="closeMusicMiniPlayerCompletely()" title="Tutup pemutar musik" aria-label="Tutup">×</button>
+                    </div>
+                </div>
+
+                <div class="mmp-player-box">
+                    <audio id="mmpAudio" preload="none" onended="mmpNextTrack()"></audio>
+                    <div class="mmp-visualizer">
+                        <span class="mmp-bar"></span>
+                        <span class="mmp-bar"></span>
+                        <span class="mmp-bar"></span>
+                        <span class="mmp-bar"></span>
+                        <span class="mmp-bar"></span>
+                    </div>
+                    <div class="mmp-controls">
+                        <button type="button" onclick="mmpPrevTrack()" title="Sebelumnya">⏮</button>
+                        <button type="button" id="mmpPlayPauseBtn" class="mmp-play-main" onclick="mmpTogglePlay()" title="Putar / Jeda">▶</button>
+                        <button type="button" onclick="mmpNextTrack()" title="Berikutnya">⏭</button>
+                    </div>
+                </div>
+
+                <div class="mmp-preset-list">
+                    <button type="button" onclick="mmpPlayPreset(0)">🌿 Lo-fi Chill</button>
+                    <button type="button" onclick="mmpPlayPreset(1)">☕ Acoustic Calm</button>
+                    <button type="button" onclick="mmpPlayPreset(2)">🌌 Ambient Space</button>
+                    <button type="button" onclick="mmpPlayPreset(3)">🌊 Rain & Piano</button>
+                </div>
+
+                <div class="mmp-links-footer">
+                    <small>Atau buka platform favorit:</small>
+                    <div class="mmp-links">
+                        <a href="https://open.spotify.com" target="_blank" rel="noopener">Spotify</a>
+                        <a href="https://music.youtube.com" target="_blank" rel="noopener">YT Music</a>
+                        <a href="https://soundcloud.com" target="_blank" rel="noopener">SoundCloud</a>
+                    </div>
+                </div>
+            </div>
+
+            <button id="musicMiniFab" class="music-mini-fab" type="button" onclick="toggleMusicMiniPlayer()" title="Pemutar Musik Melayang" aria-label="Pemutar Musik">
+                <span class="mmp-fab-icon">♫</span>
+                <span class="mmp-fab-ring"></span>
+            </button>
+        </div>
+
+        <!-- COMPANION -->
+        <div id="companion" class="companion" title="Klik untuk emote dan geli, geser untuk memindahkan">
+            <div id="companionBubble" class="companion-bubble">
+                <span id="companionText"></span>
+            </div>
+            <div class="companion-fx" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div id="companionBody" class="companion-body" aria-hidden="true">
+                <span class="cb-shadow"></span>
+                <div class="cb-blob">
+                    <span class="cb-shine"></span>
+                    <span class="cb-brow cb-brow-l"></span>
+                    <span class="cb-brow cb-brow-r"></span>
+                    <span class="cb-eye cb-eye-l"></span>
+                    <span class="cb-eye cb-eye-r"></span>
+                    <span class="cb-cheek cb-cheek-l"></span>
+                    <span class="cb-cheek cb-cheek-r"></span>
+                    <span class="cb-mouth"></span>
+                    <span class="cb-arm cb-arm-l"></span>
+                    <span class="cb-arm cb-arm-r"></span>
+                    <span class="cb-spark cb-spark-a">✦</span>
+                    <span class="cb-spark cb-spark-b">✧</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="weekIntro" class="week-intro hidden">
+        <div class="week-card">
+            <span class="eyebrow" id="weekLabel">Minggu ke-1</span>
+            <h1>Cerita minggu ini</h1>
+            <p id="weekSummary"></p>
+            <div class="week-stats">
+                <div><strong id="weekEntries">0</strong><span>cerita</span></div>
+                <div><strong id="weekWords">0</strong><span>kata</span></div>
+                <div><strong id="weekTasks">0</strong><span>rencana</span></div>
+            </div>
+            <button class="primary-button" onclick="closeWeekIntro()">Mulai</button>
+        </div>
+    </div>
+
+    <!-- DIARY HISTORY LOCK -->
+    <div id="diaryLock" class="lock-overlay hidden">
+        <div class="lock-card">
+            <span class="eyebrow">RIWAYAT TERKUNCI</span>
+            <h3>Masukkan password</h3>
+            <p>Riwayat ceritamu dilindungi. Masukkan password akun untuk membukanya.</p>
+            <input type="password" id="diaryPassword" placeholder="Password" autocomplete="current-password"
+                onkeydown="if(event.key==='Enter'){event.preventDefault();verifyDiaryPassword();}">
+            <p class="lock-error hidden" id="diaryLockError">Password salah, coba lagi.</p>
+            <div class="lock-actions">
+                <button type="button" class="ghost-button" onclick="closeDiaryLock()">Batal</button>
+                <button type="button" class="primary-button" onclick="verifyDiaryPassword()">Buka</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PHOTO CROP -->
+    <div id="cropOverlay" class="crop-overlay hidden">
+        <div class="crop-card">
+            <div class="crop-head">
+                <h3 id="cropTitle">Atur foto</h3>
+                <button type="button" class="qt-close" onclick="closeCrop()" aria-label="Tutup">×</button>
+            </div>
+            <div class="crop-stage">
+                <canvas id="cropCanvas" width="420" height="420"></canvas>
+            </div>
+            <label class="crop-zoom">Zoom
+                <input type="range" id="cropZoom" min="1" max="3" step="0.01" value="1">
+            </label>
+            <p class="crop-hint">Geser foto untuk mengatur posisi, pakai slider untuk zoom.</p>
+            <div class="crop-actions">
+                <button type="button" class="ghost-button" onclick="closeCrop()">Batal</button>
+                <button type="button" class="primary-button" onclick="applyCrop()">Simpan</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast"></div>
+
+    <script src="app.js"></script>
+    <script src="elips41.js"></script>
+</body>
+</html>
