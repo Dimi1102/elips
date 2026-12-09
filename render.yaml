@@ -1,13 +1,17 @@
-# Render Blueprint untuk ElipS.
+# Render Blueprint untuk ElipS (jalur GRATIS TOTAL).
 # Cara pakai: push repo ke GitHub, lalu di Render pilih New > Blueprint dan pilih repo ini.
-# Catatan: disk persisten (data SQLite + foto upload) HANYA tersedia di paket berbayar (Starter ke atas),
-# bukan paket gratis. Tanpa disk, data akan hilang setiap restart/redeploy.
+#
+# Supaya bisa jalan penuh di paket GRATIS (tanpa disk persisten berbayar):
+#   - Database  -> Turso (libSQL cloud, gratis)
+#   - Foto      -> Cloudflare R2 (penyimpanan objek, gratis 10 GB)
+# Isi nilai TURSO_* dan R2_* lewat dashboard Render saat pertama deploy
+# (blueprint menandainya "sync: false" agar kamu memasukkan sendiri nilainya).
 
 services:
   - type: web
     name: elips
     runtime: node
-    plan: starter
+    plan: free
     region: singapore
     buildCommand: npm ci
     startCommand: npm start
@@ -17,16 +21,22 @@ services:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
-        value: "20"
+        value: "22"
       - key: JWT_SECRET
         generateValue: true
-      - key: DB_PATH
-        value: /var/data/elips.sqlite
-      - key: UPLOAD_DIR
-        value: /var/data/uploads
       - key: HTTPS_PORT
         value: "0"
-    disk:
-      name: elips-data
-      mountPath: /var/data
-      sizeGB: 1
+      # Database cloud (Turso). Isi lewat dashboard Render.
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      # Penyimpanan foto (Cloudflare R2). Isi lewat dashboard Render.
+      - key: R2_ENDPOINT
+        sync: false
+      - key: R2_BUCKET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false

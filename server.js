@@ -6,12 +6,14 @@ const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const Database = require('better-sqlite3');
 const cookieParser = require('cookie-parser');
 const jwt = require('jsonwebtoken');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
+
+const db = require('./db');
+const storage = require('./storage');
 
 const app = express();
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
@@ -24,22 +26,717 @@ if (!SECRET || SECRET.length < 32 || SECRET.startsWith('GANTI_')) {
 }
 
 const publicDir = path.join(__dirname, 'public');
-const uploadDir = process.env.UPLOAD_DIR
-  ? path.resolve(process.env.UPLOAD_DIR)
-  : path.join(publicDir, 'uploads');
-const dataDir = path.join(__dirname, 'data');
-const dbFile = process.env.DB_PATH
-  ? path.resolve(process.env.DB_PATH)
-  : path.join(dataDir, 'elips.db');
 
-fs.mkdirSync(uploadDir, { recursive: true });
-fs.mkdirSync(path.dirname(dbFile), { recursive: true });
+function normalizeRecoveryCode(value) {
+  return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
 
-const db = new Database(dbFile);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+function makeRecoveryCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.randomBytes(12);
+  let code = '';
+  for (let index = 0; index < 12; index++) {
+    code += alphabet[bytes[index] % alphabet.length];
+  }
+  return code.slice(0, 4) + '-' + code.slice(4, 8) + '-' + code.slice(8, 12);
+}
 
-db.exec(`
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value;
+}
+
+function cleanText(value, max = 5000) {
+  return String(value ?? '').replace(/\u0000/g, '').slice(0, max);
+}
+
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: '20mb' }));
+app.use(cookieParser());
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+const imageUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 3 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    cb(null, ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+      .includes(file.mimetype));
+  }
+});
+
+function auth(req, res, next) {
+  const token = req.cookies.elips_session;
+  if (!token) {
+    return res.status(401).json({ message: 'Silakan login terlebih dahulu.' });
+  }
+
+  try {
+    req.user = jwt.verify(token, SECRET);
+    next();
+  } catch {
+    res.clearCookie('elips_session');
+    return res.status(401).json({ message: 'Sesi berakhir. Silakan login kembali.' });
+  }
+}
+
+function createSession(res, user) {
+  const token = jwt.sign(
+    { id: user.id, username: user.username },
+    SECRET,
+    { expiresIn: '7d' }
+  );
+
+  res.cookie('elips_session', token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
+}
+
+// Foto disajikan lewat /uploads/<nama> (lokal: dari disk, cloud: diproksi dari R2).
+app.get('/uploads/:name', (req, res) => {
+  storage.sendFile(res, req.params.name);
+});
+
+app.use(express.static(publicDir));
+
+app.post('/api/register', authLimiter, async (req, res) => {
+  const username = cleanText(req.body.username, 24).trim();
+  const password = String(req.body.password || '');
+
+  if (!/^[a-zA-Z0-9_ ]{3,24}$/.test(username)) {
+    return res.status(400).json({ message: 'Username harus 3–24 karakter (huruf, angka, spasi, garis bawah).' });
+  }
+
+  if (password.length < 6 || password.length > 72) {
+    return res.status(400).json({ message: 'Password harus 6–72 karakter.' });
+  }
+
+  try {
+    const hash = await bcrypt.hash(password, 12);
+    const recoveryCode = makeRecoveryCode();
+    const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
+    const result = await db.prepare(
+      'INSERT INTO users (username, password_hash, recovery_hash) VALUES (?, ?, ?)'
+    ).run(username, hash, recoveryHash);
+
+    const user = { id: result.lastInsertRowid, username };
+
+    await db.prepare(
+      'INSERT OR IGNORE INTO profiles (user_id, display_name) VALUES (?, ?)'
+    ).run(user.id, username);
+
+    createSession(res, user);
+    res.json({ user, recoveryCode });
+  } catch {
+    res.status(409).json({ message: 'Username sudah digunakan.' });
+  }
+});
+
+app.post('/api/login', authLimiter, async (req, res) => {
+  const username = cleanText(req.body.username, 24).trim();
+  const password = String(req.body.password || '');
+
+  const user = await db.prepare(
+    'SELECT * FROM users WHERE username = ?'
+  ).get(username);
+
+  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+    return res.status(401).json({ message: 'Username atau password salah.' });
+  }
+
+  await db.prepare(
+    'INSERT OR IGNORE INTO profiles (user_id, display_name) VALUES (?, ?)'
+  ).run(user.id, user.username);
+
+  createSession(res, user);
+  res.json({ user: { id: user.id, username: user.username } });
+});
+
+app.post('/api/logout', (_req, res) => {
+  res.clearCookie('elips_session');
+  res.json({ message: 'Berhasil logout.' });
+});
+
+app.get('/api/me', auth, async (req, res) => {
+  const user = await db.prepare(
+    'SELECT id, username, recovery_hash FROM users WHERE id = ?'
+  ).get(req.user.id);
+
+  const profile = await db.prepare(
+    'SELECT * FROM profiles WHERE user_id = ?'
+  ).get(req.user.id);
+
+  res.json({
+    user: user ? { id: user.id, username: user.username } : user,
+    hasRecovery: !!(user && user.recovery_hash),
+    profile
+  });
+});
+
+// PASSWORD
+app.put('/api/password', auth, async (req, res) => {
+  const password = String(req.body.password || '');
+
+  if (password.length < 6 || password.length > 72) {
+    return res.status(400).json({ message: 'Password harus 6–72 karakter.' });
+  }
+
+  const hash = await bcrypt.hash(password, 12);
+  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, req.user.id);
+
+  res.json({ message: 'Password berhasil diperbarui.' });
+});
+
+// KODE PEMULIHAN
+app.post('/api/recovery-code', auth, async (req, res) => {
+  const recoveryCode = makeRecoveryCode();
+  const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
+  await db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, req.user.id);
+
+  res.json({ recoveryCode });
+});
+
+app.post('/api/recover', authLimiter, async (req, res) => {
+  const username = cleanText(req.body.username, 24).trim();
+  const code = normalizeRecoveryCode(req.body.code);
+  const newPassword = String(req.body.newPassword || '');
+
+  if (!username || !code) {
+    return res.status(400).json({ message: 'Isi nama dan kode pemulihan.' });
+  }
+
+  if (newPassword.length < 6 || newPassword.length > 72) {
+    return res.status(400).json({ message: 'Password baru harus 6–72 karakter.' });
+  }
+
+  const user = await db.prepare('SELECT * FROM users WHERE username = ?').get(username);
+
+  if (!user || !user.recovery_hash) {
+    return res.status(400).json({ message: 'Akun ini belum punya kode pemulihan tersimpan.' });
+  }
+
+  if (!(await bcrypt.compare(code, user.recovery_hash))) {
+    return res.status(401).json({ message: 'Kode pemulihan salah.' });
+  }
+
+  const hash = await bcrypt.hash(newPassword, 12);
+  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
+
+  const recoveryCode = makeRecoveryCode();
+  const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
+  await db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, user.id);
+
+  res.json({ recoveryCode });
+});
+
+// PROFILE
+app.put('/api/profile', auth, async (req, res) => {
+  const displayName = cleanText(req.body.displayName, 40).trim();
+  const birthday = req.body.birthday || '';
+  const bio = cleanText(req.body.bio, 240);
+
+  if (birthday && !validDate(birthday)) {
+    return res.status(400).json({ message: 'Tanggal lahir tidak valid.' });
+  }
+
+  await db.prepare(`
+    INSERT INTO profiles (user_id, display_name, birthday, bio)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      display_name = excluded.display_name,
+      birthday = excluded.birthday,
+      bio = excluded.bio
+  `).run(req.user.id, displayName || req.user.username, birthday, bio);
+
+  res.json({ message: 'Profil berhasil disimpan.' });
+});
+
+app.post('/api/profile/avatar', auth, imageUpload.single('avatar'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ message: 'Pilih gambar maksimal 3 MB.' });
+  }
+
+  const ext = path.extname(req.file.originalname).toLowerCase() || '.png';
+  const filename = `${crypto.randomUUID()}${ext}`;
+  await storage.putFile(filename, req.file.buffer, req.file.mimetype);
+
+  const old = await db.prepare(
+    'SELECT avatar FROM profiles WHERE user_id = ?'
+  ).get(req.user.id);
+
+  if (old?.avatar) {
+    await storage.removeFile(old.avatar);
+  }
+
+  const avatar = `/uploads/${filename}`;
+  await db.prepare('UPDATE profiles SET avatar = ? WHERE user_id = ?')
+    .run(avatar, req.user.id);
+
+  res.json({ avatar });
+});
+
+// DIARY
+app.get('/api/entries', auth, async (req, res) => {
+  res.json(await db.prepare(
+    'SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC'
+  ).all(req.user.id));
+});
+
+app.post('/api/entries', auth, async (req, res) => {
+  const kind = req.body.kind === 'daily' ? 'daily' : 'diary';
+  const entryDate = req.body.entry_date;
+
+  if (!validDate(entryDate)) {
+    return res.status(400).json({ message: 'Tanggal tidak valid.' });
+  }
+
+  const result = await db.prepare(`
+    INSERT INTO entries (user_id, kind, title, content, entry_date)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(
+    req.user.id,
+    kind,
+    cleanText(req.body.title, 120),
+    cleanText(req.body.content, 20000),
+    entryDate
+  );
+
+  res.json({ id: result.lastInsertRowid, message: 'Tulisan tersimpan.' });
+});
+
+app.put('/api/entries/:id', auth, async (req, res) => {
+  if (!validDate(req.body.entry_date)) {
+    return res.status(400).json({ message: 'Tanggal tidak valid.' });
+  }
+
+  const result = await db.prepare(`
+    UPDATE entries SET kind = ?, title = ?, content = ?, entry_date = ?
+    WHERE id = ? AND user_id = ?
+  `).run(
+    req.body.kind === 'daily' ? 'daily' : 'diary',
+    cleanText(req.body.title, 120),
+    cleanText(req.body.content, 20000),
+    req.body.entry_date,
+    Number(req.params.id),
+    req.user.id
+  );
+
+  if (!result.changes) {
+    return res.status(404).json({ message: 'Tulisan tidak ditemukan.' });
+  }
+
+  res.json({ message: 'Tulisan diperbarui.' });
+});
+
+app.delete('/api/entries/:id', auth, async (req, res) => {
+  const result = await db.prepare(
+    'DELETE FROM entries WHERE id = ? AND user_id = ?'
+  ).run(Number(req.params.id), req.user.id);
+
+  if (!result.changes) {
+    return res.status(404).json({ message: 'Tulisan tidak ditemukan.' });
+  }
+
+  res.json({ message: 'Tulisan dihapus.' });
+});
+
+// SCHEDULE
+app.get('/api/schedules', auth, async (req, res) => {
+  res.json(await db.prepare(
+    'SELECT * FROM schedules WHERE user_id = ? ORDER BY schedule_date, schedule_time'
+  ).all(req.user.id));
+});
+
+app.post('/api/schedules', auth, async (req, res) => {
+  const title = cleanText(req.body.title, 100).trim();
+  const date = req.body.schedule_date;
+  const time = cleanText(req.body.schedule_time, 5);
+  const priority = ['low', 'medium', 'high'].includes(req.body.priority)
+    ? req.body.priority : 'medium';
+
+  if (!title) return res.status(400).json({ message: 'Nama kegiatan wajib diisi.' });
+  if (!validDate(date)) return res.status(400).json({ message: 'Tanggal tidak valid.' });
+
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    return res.status(400).json({ message: 'Jam tidak valid.' });
+  }
+
+  const result = await db.prepare(`
+    INSERT INTO schedules
+    (user_id, title, description, schedule_date, schedule_time,
+     priority, reminder, category, duration)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    req.user.id,
+    title,
+    cleanText(req.body.description, 500),
+    date,
+    time,
+    priority,
+    req.body.reminder ? 1 : 0,
+    cleanText(req.body.category, 30) || 'Personal',
+    Number(req.body.duration) || 30
+  );
+
+  res.json({ id: result.lastInsertRowid, message: 'Jadwal ditambahkan.' });
+});
+
+app.put('/api/schedules/:id', auth, async (req, res) => {
+  const status = ['pending', 'doing', 'done', 'skipped'].includes(req.body.status)
+    ? req.body.status : 'pending';
+
+  const result = await db.prepare(
+    'UPDATE schedules SET status = ? WHERE id = ? AND user_id = ?'
+  ).run(status, Number(req.params.id), req.user.id);
+
+  if (!result.changes) {
+    return res.status(404).json({ message: 'Jadwal tidak ditemukan.' });
+  }
+
+  res.json({ message: 'Status jadwal diperbarui.' });
+});
+
+app.delete('/api/schedules/:id', auth, async (req, res) => {
+  await db.prepare(
+    'DELETE FROM schedules WHERE id = ? AND user_id = ?'
+  ).run(Number(req.params.id), req.user.id);
+
+  res.json({ message: 'Jadwal dihapus.' });
+});
+
+// QUICK THOUGHTS
+app.get('/api/thoughts', auth, async (req, res) => {
+  res.json(await db.prepare(
+    'SELECT * FROM quick_thoughts WHERE user_id = ? ORDER BY id DESC LIMIT 50'
+  ).all(req.user.id));
+});
+
+app.post('/api/thoughts', auth, async (req, res) => {
+  const content = cleanText(req.body.content, 1000).trim();
+  if (!content) return res.status(400).json({ message: 'Tulisan masih kosong.' });
+
+  const result = await db.prepare(
+    'INSERT INTO quick_thoughts (user_id, content) VALUES (?, ?)'
+  ).run(req.user.id, content);
+
+  res.json({ id: result.lastInsertRowid });
+});
+
+app.delete('/api/thoughts/:id', auth, async (req, res) => {
+  await db.prepare(
+    'DELETE FROM quick_thoughts WHERE id = ? AND user_id = ?'
+  ).run(Number(req.params.id), req.user.id);
+
+  res.json({ message: 'Catatan dihapus.' });
+});
+
+// MOOD
+app.get('/api/moods', auth, async (req, res) => {
+  res.json(await db.prepare(
+    'SELECT * FROM moods WHERE user_id = ? ORDER BY mood_date DESC'
+  ).all(req.user.id));
+});
+
+app.post('/api/moods', auth, async (req, res) => {
+  if (!validDate(req.body.mood_date)) {
+    return res.status(400).json({ message: 'Tanggal tidak valid.' });
+  }
+
+  await db.prepare(`
+    INSERT INTO moods (user_id, mood, note, mood_date)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, mood_date) DO UPDATE SET
+      mood = excluded.mood, note = excluded.note
+  `).run(
+    req.user.id,
+    cleanText(req.body.mood, 30),
+    cleanText(req.body.note, 500),
+    req.body.mood_date
+  );
+
+  res.json({ message: 'Mood tersimpan.' });
+});
+
+// HABITS
+app.get('/api/habits', auth, async (req, res) => {
+  res.json(await db.prepare(`
+    SELECT h.*,
+      (SELECT COUNT(*) FROM habit_checks c WHERE c.habit_id = h.id) AS check_count
+    FROM habits h
+    WHERE h.user_id = ?
+    ORDER BY h.id DESC
+  `).all(req.user.id));
+});
+
+app.post('/api/habits', auth, async (req, res) => {
+  const title = cleanText(req.body.title, 80).trim();
+  if (!title) return res.status(400).json({ message: 'Nama habit wajib diisi.' });
+
+  const result = await db.prepare(
+    'INSERT INTO habits (user_id, title) VALUES (?, ?)'
+  ).run(req.user.id, title);
+
+  res.json({ id: result.lastInsertRowid });
+});
+
+app.post('/api/habits/:id/check', auth, async (req, res) => {
+  const habit = await db.prepare(
+    'SELECT id FROM habits WHERE id = ? AND user_id = ?'
+  ).get(Number(req.params.id), req.user.id);
+
+  if (!habit) return res.status(404).json({ message: 'Habit tidak ditemukan.' });
+  if (!validDate(req.body.date)) return res.status(400).json({ message: 'Tanggal tidak valid.' });
+
+  await db.prepare(
+    'INSERT OR IGNORE INTO habit_checks (habit_id, check_date) VALUES (?, ?)'
+  ).run(habit.id, req.body.date);
+
+  res.json({ message: 'Habit ditandai selesai.' });
+});
+
+app.delete('/api/habits/:id', auth, async (req, res) => {
+  await db.prepare(
+    'DELETE FROM habits WHERE id = ? AND user_id = ?'
+  ).run(Number(req.params.id), req.user.id);
+
+  res.json({ message: 'Habit dihapus.' });
+});
+
+// GOALS
+app.get('/api/goals', auth, async (req, res) => {
+  res.json(await db.prepare(
+    'SELECT * FROM goals WHERE user_id = ? ORDER BY id DESC'
+  ).all(req.user.id));
+});
+
+app.post('/api/goals', auth, async (req, res) => {
+  const title = cleanText(req.body.title, 100).trim();
+  const date = req.body.target_date || '';
+
+  if (!title) return res.status(400).json({ message: 'Target wajib diisi.' });
+  if (date && !validDate(date)) {
+    return res.status(400).json({ message: 'Tanggal target tidak valid.' });
+  }
+
+  const result = await db.prepare(
+    'INSERT INTO goals (user_id, title, target_date) VALUES (?, ?, ?)'
+  ).run(req.user.id, title, date);
+
+  res.json({ id: result.lastInsertRowid });
+});
+
+app.put('/api/goals/:id', auth, async (req, res) => {
+  await db.prepare(
+    'UPDATE goals SET completed = ? WHERE id = ? AND user_id = ?'
+  ).run(req.body.completed ? 1 : 0, Number(req.params.id), req.user.id);
+
+  res.json({ message: 'Target diperbarui.' });
+});
+
+app.delete('/api/goals/:id', auth, async (req, res) => {
+  await db.prepare(
+    'DELETE FROM goals WHERE id = ? AND user_id = ?'
+  ).run(Number(req.params.id), req.user.id);
+
+  res.json({ message: 'Target dihapus.' });
+});
+
+// STATE SYNC (salinan data lokal klien per akun)
+const RESERVED_STATE_KEYS = new Set([
+  'elipsSession', 'elipsTheme', 'elipsLang', 'elipsSidebarWidth'
+]);
+
+function sanitizeStateKeys(raw, rawTimes) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+  const keys = {};
+  const times = {};
+  let count = 0;
+
+  for (const [key, value] of Object.entries(raw)) {
+    if (count >= 200) return null;
+    if (typeof key !== 'string' || !key.startsWith('elips')) return null;
+    if (RESERVED_STATE_KEYS.has(key)) continue;
+    if (typeof value !== 'string') return null;
+
+    let stored = value;
+
+    if (/^elipsAccount_/.test(key)) {
+      try {
+        const account = JSON.parse(stored);
+        if (!account || typeof account !== 'object' || Array.isArray(account)) return null;
+        delete account.passwordHash;
+        stored = JSON.stringify(account);
+      } catch {
+        return null;
+      }
+    }
+
+    keys[key] = stored;
+    count++;
+  }
+
+  if (rawTimes && typeof rawTimes === 'object' && !Array.isArray(rawTimes)) {
+    for (const [key, value] of Object.entries(rawTimes)) {
+      if (typeof key !== 'string' || !key.startsWith('elips')) continue;
+      if (RESERVED_STATE_KEYS.has(key)) continue;
+      const stamp = Number(value);
+      if (!Number.isFinite(stamp) || stamp <= 0) continue;
+      times[key] = Math.round(stamp);
+    }
+  }
+
+  const payload = JSON.stringify({ format: 2, keys, times });
+  if (Buffer.byteLength(payload, 'utf8') > 15 * 1024 * 1024) return null;
+  return payload;
+}
+
+app.get('/api/state', auth, async (req, res) => {
+  const row = await db.prepare(
+    'SELECT data, updated_at_ms FROM user_state WHERE user_id = ?'
+  ).get(req.user.id);
+
+  if (!row) return res.json({ data: null, updatedAtMs: 0 });
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(row.data);
+  } catch {
+    parsed = null;
+  }
+
+  res.json({ data: parsed, updatedAtMs: row.updated_at_ms });
+});
+
+app.put('/api/state', auth, async (req, res) => {
+  const payload = sanitizeStateKeys(
+    req.body && req.body.keys,
+    req.body && req.body.times
+  );
+
+  if (!payload) {
+    return res.status(400).json({ message: 'Data sinkronisasi tidak valid atau terlalu besar.' });
+  }
+
+  const now = Date.now();
+
+  await db.prepare(`
+    INSERT INTO user_state (user_id, data, updated_at_ms)
+    VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      data = excluded.data,
+      updated_at_ms = excluded.updated_at_ms
+  `).run(req.user.id, payload, now);
+
+  res.json({ updatedAtMs: now });
+});
+
+// FOTO (lokal: file di server; cloud: objek di Cloudflare R2)
+const PHOTO_KINDS = new Set(['avatar', 'cover', 'diary']);
+
+app.get('/api/photos', auth, async (req, res) => {
+  const rows = await db.prepare(
+    'SELECT kind, path FROM photos WHERE user_id = ?'
+  ).all(req.user.id);
+
+  const photos = {};
+  rows.forEach(row => { photos[row.kind] = row.path; });
+
+  res.json({ photos });
+});
+
+app.post('/api/photos/:kind', auth, async (req, res) => {
+  const kind = String(req.params.kind || '');
+
+  if (!PHOTO_KINDS.has(kind)) {
+    return res.status(400).json({ message: 'Jenis foto tidak dikenal.' });
+  }
+
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/
+    .exec(String(req.body.data || ''));
+
+  if (!match) {
+    return res.status(400).json({ message: 'Format foto tidak didukung.' });
+  }
+
+  const buffer = Buffer.from(match[2], 'base64');
+
+  if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
+    return res.status(400).json({ message: 'Ukuran foto maksimal 4 MB.' });
+  }
+
+  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
+  const filename = `${crypto.randomUUID()}.${ext}`;
+  const filePath = await storage.putFile(filename, buffer, `image/${match[1]}`);
+
+  const old = await db.prepare(
+    'SELECT path FROM photos WHERE user_id = ? AND kind = ?'
+  ).get(req.user.id, kind);
+
+  if (old && old.path) {
+    await storage.removeFile(old.path);
+  }
+
+  await db.prepare(`
+    INSERT INTO photos (user_id, kind, path, updated_at_ms)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(user_id, kind) DO UPDATE SET
+      path = excluded.path,
+      updated_at_ms = excluded.updated_at_ms
+  `).run(req.user.id, kind, filePath, Date.now());
+
+  if (kind === 'avatar') {
+    await db.prepare('UPDATE profiles SET avatar = ? WHERE user_id = ?')
+      .run(filePath, req.user.id);
+  }
+
+  res.json({ kind, url: filePath });
+});
+
+app.delete('/api/photos/:kind', auth, async (req, res) => {
+  const kind = String(req.params.kind || '');
+
+  const row = await db.prepare(
+    'SELECT path FROM photos WHERE user_id = ? AND kind = ?'
+  ).get(req.user.id, kind);
+
+  if (row && row.path) {
+    await storage.removeFile(row.path);
+  }
+
+  await db.prepare('DELETE FROM photos WHERE user_id = ? AND kind = ?')
+    .run(req.user.id, kind);
+
+  res.json({ message: 'Foto dihapus.' });
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
+});
+
+app.get('/healthz', (_req, res) => {
+  res.status(200).type('text/plain').send('ok');
+});
+
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'index.html'));
+});
+
+async function initDb() {
+  await db.pragma('journal_mode = WAL');
+  await db.pragma('foreign_keys = ON');
+
+  await db.exec(`
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -145,740 +842,40 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 `);
 
-try {
-  const userColumns = db.prepare('PRAGMA table_info(users)').all().map(column => column.name);
-  if (!userColumns.includes('recovery_hash')) {
-    db.exec("ALTER TABLE users ADD COLUMN recovery_hash TEXT DEFAULT ''");
-  }
-} catch {
-  // kolom sudah ada
-}
-
-function normalizeRecoveryCode(value) {
-  return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-function makeRecoveryCode() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const bytes = crypto.randomBytes(12);
-  let code = '';
-  for (let index = 0; index < 12; index++) {
-    code += alphabet[bytes[index] % alphabet.length];
-  }
-  return code.slice(0, 4) + '-' + code.slice(4, 8) + '-' + code.slice(8, 12);
-}
-
-function validDate(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
-  const date = new Date(`${value}T00:00:00`);
-  return !Number.isNaN(date.getTime()) &&
-    date.toISOString().slice(0, 10) === value;
-}
-
-function cleanText(value, max = 5000) {
-  return String(value ?? '').replace(/\u0000/g, '').slice(0, max);
-}
-
-app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '20mb' }));
-app.use(cookieParser());
-
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false
-});
-
-const imageStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, uploadDir),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    cb(null, `${crypto.randomUUID()}${ext}`);
-  }
-});
-
-const imageUpload = multer({
-  storage: imageStorage,
-  limits: { fileSize: 3 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    cb(null, ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
-      .includes(file.mimetype));
-  }
-});
-
-function auth(req, res, next) {
-  const token = req.cookies.elips_session;
-  if (!token) {
-    return res.status(401).json({ message: 'Silakan login terlebih dahulu.' });
-  }
-
   try {
-    req.user = jwt.verify(token, SECRET);
-    next();
-  } catch {
-    res.clearCookie('elips_session');
-    return res.status(401).json({ message: 'Sesi berakhir. Silakan login kembali.' });
-  }
-}
-
-function createSession(res, user) {
-  const token = jwt.sign(
-    { id: user.id, username: user.username },
-    SECRET,
-    { expiresIn: '7d' }
-  );
-
-  res.cookie('elips_session', token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'strict',
-    maxAge: 7 * 24 * 60 * 60 * 1000
-  });
-}
-
-app.use('/uploads', express.static(uploadDir));
-app.use(express.static(publicDir));
-
-app.post('/api/register', authLimiter, async (req, res) => {
-  const username = cleanText(req.body.username, 24).trim();
-  const password = String(req.body.password || '');
-
-  if (!/^[a-zA-Z0-9_ ]{3,24}$/.test(username)) {
-    return res.status(400).json({ message: 'Username harus 3–24 karakter (huruf, angka, spasi, garis bawah).' });
-  }
-
-  if (password.length < 6 || password.length > 72) {
-    return res.status(400).json({ message: 'Password harus 6–72 karakter.' });
-  }
-
-  try {
-    const hash = await bcrypt.hash(password, 12);
-    const recoveryCode = makeRecoveryCode();
-    const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
-    const result = db.prepare(
-      'INSERT INTO users (username, password_hash, recovery_hash) VALUES (?, ?, ?)'
-    ).run(username, hash, recoveryHash);
-
-    const user = { id: result.lastInsertRowid, username };
-
-    db.prepare(
-      'INSERT OR IGNORE INTO profiles (user_id, display_name) VALUES (?, ?)'
-    ).run(user.id, username);
-
-    createSession(res, user);
-    res.json({ user, recoveryCode });
-  } catch {
-    res.status(409).json({ message: 'Username sudah digunakan.' });
-  }
-});
-
-app.post('/api/login', authLimiter, async (req, res) => {
-  const username = cleanText(req.body.username, 24).trim();
-  const password = String(req.body.password || '');
-
-  const user = db.prepare(
-    'SELECT * FROM users WHERE username = ?'
-  ).get(username);
-
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-    return res.status(401).json({ message: 'Username atau password salah.' });
-  }
-
-  db.prepare(
-    'INSERT OR IGNORE INTO profiles (user_id, display_name) VALUES (?, ?)'
-  ).run(user.id, user.username);
-
-  createSession(res, user);
-  res.json({ user: { id: user.id, username: user.username } });
-});
-
-app.post('/api/logout', (_req, res) => {
-  res.clearCookie('elips_session');
-  res.json({ message: 'Berhasil logout.' });
-});
-
-app.get('/api/me', auth, (req, res) => {
-  const user = db.prepare(
-    'SELECT id, username, recovery_hash FROM users WHERE id = ?'
-  ).get(req.user.id);
-
-  const profile = db.prepare(
-    'SELECT * FROM profiles WHERE user_id = ?'
-  ).get(req.user.id);
-
-  res.json({
-    user: user ? { id: user.id, username: user.username } : user,
-    hasRecovery: !!(user && user.recovery_hash),
-    profile
-  });
-});
-
-// PASSWORD
-app.put('/api/password', auth, async (req, res) => {
-  const password = String(req.body.password || '');
-
-  if (password.length < 6 || password.length > 72) {
-    return res.status(400).json({ message: 'Password harus 6–72 karakter.' });
-  }
-
-  const hash = await bcrypt.hash(password, 12);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, req.user.id);
-
-  res.json({ message: 'Password berhasil diperbarui.' });
-});
-
-// KODE PEMULIHAN
-app.post('/api/recovery-code', auth, async (req, res) => {
-  const recoveryCode = makeRecoveryCode();
-  const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
-  db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, req.user.id);
-
-  res.json({ recoveryCode });
-});
-
-app.post('/api/recover', authLimiter, async (req, res) => {
-  const username = cleanText(req.body.username, 24).trim();
-  const code = normalizeRecoveryCode(req.body.code);
-  const newPassword = String(req.body.newPassword || '');
-
-  if (!username || !code) {
-    return res.status(400).json({ message: 'Isi nama dan kode pemulihan.' });
-  }
-
-  if (newPassword.length < 6 || newPassword.length > 72) {
-    return res.status(400).json({ message: 'Password baru harus 6–72 karakter.' });
-  }
-
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username);
-
-  if (!user || !user.recovery_hash) {
-    return res.status(400).json({ message: 'Akun ini belum punya kode pemulihan tersimpan.' });
-  }
-
-  if (!(await bcrypt.compare(code, user.recovery_hash))) {
-    return res.status(401).json({ message: 'Kode pemulihan salah.' });
-  }
-
-  const hash = await bcrypt.hash(newPassword, 12);
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
-
-  const recoveryCode = makeRecoveryCode();
-  const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
-  db.prepare('UPDATE users SET recovery_hash = ? WHERE id = ?').run(recoveryHash, user.id);
-
-  res.json({ recoveryCode });
-});
-
-// PROFILE
-app.put('/api/profile', auth, (req, res) => {
-  const displayName = cleanText(req.body.displayName, 40).trim();
-  const birthday = req.body.birthday || '';
-  const bio = cleanText(req.body.bio, 240);
-
-  if (birthday && !validDate(birthday)) {
-    return res.status(400).json({ message: 'Tanggal lahir tidak valid.' });
-  }
-
-  db.prepare(`
-    INSERT INTO profiles (user_id, display_name, birthday, bio)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
-      display_name = excluded.display_name,
-      birthday = excluded.birthday,
-      bio = excluded.bio
-  `).run(req.user.id, displayName || req.user.username, birthday, bio);
-
-  res.json({ message: 'Profil berhasil disimpan.' });
-});
-
-app.post('/api/profile/avatar', auth, imageUpload.single('avatar'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ message: 'Pilih gambar maksimal 3 MB.' });
-  }
-
-  const old = db.prepare(
-    'SELECT avatar FROM profiles WHERE user_id = ?'
-  ).get(req.user.id);
-
-  if (old?.avatar) {
-    const oldPath = path.join(publicDir, old.avatar.replace(/^\/+/, ''));
-    if (oldPath.startsWith(uploadDir) && fs.existsSync(oldPath)) {
-      fs.unlinkSync(oldPath);
+    const userColumns = (await db.prepare('PRAGMA table_info(users)').all())
+      .map(column => column.name);
+    if (!userColumns.includes('recovery_hash')) {
+      await db.exec("ALTER TABLE users ADD COLUMN recovery_hash TEXT DEFAULT ''");
     }
-  }
-
-  const avatar = `/uploads/${req.file.filename}`;
-  db.prepare('UPDATE profiles SET avatar = ? WHERE user_id = ?')
-    .run(avatar, req.user.id);
-
-  res.json({ avatar });
-});
-
-// DIARY
-app.get('/api/entries', auth, (req, res) => {
-  res.json(db.prepare(
-    'SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC'
-  ).all(req.user.id));
-});
-
-app.post('/api/entries', auth, (req, res) => {
-  const kind = req.body.kind === 'daily' ? 'daily' : 'diary';
-  const entryDate = req.body.entry_date;
-
-  if (!validDate(entryDate)) {
-    return res.status(400).json({ message: 'Tanggal tidak valid.' });
-  }
-
-  const result = db.prepare(`
-    INSERT INTO entries (user_id, kind, title, content, entry_date)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(
-    req.user.id,
-    kind,
-    cleanText(req.body.title, 120),
-    cleanText(req.body.content, 20000),
-    entryDate
-  );
-
-  res.json({ id: result.lastInsertRowid, message: 'Tulisan tersimpan.' });
-});
-
-app.put('/api/entries/:id', auth, (req, res) => {
-  if (!validDate(req.body.entry_date)) {
-    return res.status(400).json({ message: 'Tanggal tidak valid.' });
-  }
-
-  const result = db.prepare(`
-    UPDATE entries SET kind = ?, title = ?, content = ?, entry_date = ?
-    WHERE id = ? AND user_id = ?
-  `).run(
-    req.body.kind === 'daily' ? 'daily' : 'diary',
-    cleanText(req.body.title, 120),
-    cleanText(req.body.content, 20000),
-    req.body.entry_date,
-    Number(req.params.id),
-    req.user.id
-  );
-
-  if (!result.changes) {
-    return res.status(404).json({ message: 'Tulisan tidak ditemukan.' });
-  }
-
-  res.json({ message: 'Tulisan diperbarui.' });
-});
-
-app.delete('/api/entries/:id', auth, (req, res) => {
-  const result = db.prepare(
-    'DELETE FROM entries WHERE id = ? AND user_id = ?'
-  ).run(Number(req.params.id), req.user.id);
-
-  if (!result.changes) {
-    return res.status(404).json({ message: 'Tulisan tidak ditemukan.' });
-  }
-
-  res.json({ message: 'Tulisan dihapus.' });
-});
-
-// SCHEDULE
-app.get('/api/schedules', auth, (req, res) => {
-  res.json(db.prepare(
-    'SELECT * FROM schedules WHERE user_id = ? ORDER BY schedule_date, schedule_time'
-  ).all(req.user.id));
-});
-
-app.post('/api/schedules', auth, (req, res) => {
-  const title = cleanText(req.body.title, 100).trim();
-  const date = req.body.schedule_date;
-  const time = cleanText(req.body.schedule_time, 5);
-  const priority = ['low', 'medium', 'high'].includes(req.body.priority)
-    ? req.body.priority : 'medium';
-
-  if (!title) return res.status(400).json({ message: 'Nama kegiatan wajib diisi.' });
-  if (!validDate(date)) return res.status(400).json({ message: 'Tanggal tidak valid.' });
-
-  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-    return res.status(400).json({ message: 'Jam tidak valid.' });
-  }
-
-  const result = db.prepare(`
-    INSERT INTO schedules
-    (user_id, title, description, schedule_date, schedule_time,
-     priority, reminder, category, duration)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    req.user.id,
-    title,
-    cleanText(req.body.description, 500),
-    date,
-    time,
-    priority,
-    req.body.reminder ? 1 : 0,
-    cleanText(req.body.category, 30) || 'Personal',
-    Number(req.body.duration) || 30
-  );
-
-  res.json({ id: result.lastInsertRowid, message: 'Jadwal ditambahkan.' });
-});
-
-app.put('/api/schedules/:id', auth, (req, res) => {
-  const status = ['pending', 'doing', 'done', 'skipped'].includes(req.body.status)
-    ? req.body.status : 'pending';
-
-  const result = db.prepare(
-    'UPDATE schedules SET status = ? WHERE id = ? AND user_id = ?'
-  ).run(status, Number(req.params.id), req.user.id);
-
-  if (!result.changes) {
-    return res.status(404).json({ message: 'Jadwal tidak ditemukan.' });
-  }
-
-  res.json({ message: 'Status jadwal diperbarui.' });
-});
-
-app.delete('/api/schedules/:id', auth, (req, res) => {
-  db.prepare(
-    'DELETE FROM schedules WHERE id = ? AND user_id = ?'
-  ).run(Number(req.params.id), req.user.id);
-
-  res.json({ message: 'Jadwal dihapus.' });
-});
-
-// QUICK THOUGHTS
-app.get('/api/thoughts', auth, (req, res) => {
-  res.json(db.prepare(
-    'SELECT * FROM quick_thoughts WHERE user_id = ? ORDER BY id DESC LIMIT 50'
-  ).all(req.user.id));
-});
-
-app.post('/api/thoughts', auth, (req, res) => {
-  const content = cleanText(req.body.content, 1000).trim();
-  if (!content) return res.status(400).json({ message: 'Tulisan masih kosong.' });
-
-  const result = db.prepare(
-    'INSERT INTO quick_thoughts (user_id, content) VALUES (?, ?)'
-  ).run(req.user.id, content);
-
-  res.json({ id: result.lastInsertRowid });
-});
-
-app.delete('/api/thoughts/:id', auth, (req, res) => {
-  db.prepare(
-    'DELETE FROM quick_thoughts WHERE id = ? AND user_id = ?'
-  ).run(Number(req.params.id), req.user.id);
-
-  res.json({ message: 'Catatan dihapus.' });
-});
-
-// MOOD
-app.get('/api/moods', auth, (req, res) => {
-  res.json(db.prepare(
-    'SELECT * FROM moods WHERE user_id = ? ORDER BY mood_date DESC'
-  ).all(req.user.id));
-});
-
-app.post('/api/moods', auth, (req, res) => {
-  if (!validDate(req.body.mood_date)) {
-    return res.status(400).json({ message: 'Tanggal tidak valid.' });
-  }
-
-  db.prepare(`
-    INSERT INTO moods (user_id, mood, note, mood_date)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id, mood_date) DO UPDATE SET
-      mood = excluded.mood, note = excluded.note
-  `).run(
-    req.user.id,
-    cleanText(req.body.mood, 30),
-    cleanText(req.body.note, 500),
-    req.body.mood_date
-  );
-
-  res.json({ message: 'Mood tersimpan.' });
-});
-
-// HABITS
-app.get('/api/habits', auth, (req, res) => {
-  res.json(db.prepare(`
-    SELECT h.*,
-      (SELECT COUNT(*) FROM habit_checks c WHERE c.habit_id = h.id) AS check_count
-    FROM habits h
-    WHERE h.user_id = ?
-    ORDER BY h.id DESC
-  `).all(req.user.id));
-});
-
-app.post('/api/habits', auth, (req, res) => {
-  const title = cleanText(req.body.title, 80).trim();
-  if (!title) return res.status(400).json({ message: 'Nama habit wajib diisi.' });
-
-  const result = db.prepare(
-    'INSERT INTO habits (user_id, title) VALUES (?, ?)'
-  ).run(req.user.id, title);
-
-  res.json({ id: result.lastInsertRowid });
-});
-
-app.post('/api/habits/:id/check', auth, (req, res) => {
-  const habit = db.prepare(
-    'SELECT id FROM habits WHERE id = ? AND user_id = ?'
-  ).get(Number(req.params.id), req.user.id);
-
-  if (!habit) return res.status(404).json({ message: 'Habit tidak ditemukan.' });
-  if (!validDate(req.body.date)) return res.status(400).json({ message: 'Tanggal tidak valid.' });
-
-  db.prepare(
-    'INSERT OR IGNORE INTO habit_checks (habit_id, check_date) VALUES (?, ?)'
-  ).run(habit.id, req.body.date);
-
-  res.json({ message: 'Habit ditandai selesai.' });
-});
-
-app.delete('/api/habits/:id', auth, (req, res) => {
-  db.prepare(
-    'DELETE FROM habits WHERE id = ? AND user_id = ?'
-  ).run(Number(req.params.id), req.user.id);
-
-  res.json({ message: 'Habit dihapus.' });
-});
-
-// GOALS
-app.get('/api/goals', auth, (req, res) => {
-  res.json(db.prepare(
-    'SELECT * FROM goals WHERE user_id = ? ORDER BY id DESC'
-  ).all(req.user.id));
-});
-
-app.post('/api/goals', auth, (req, res) => {
-  const title = cleanText(req.body.title, 100).trim();
-  const date = req.body.target_date || '';
-
-  if (!title) return res.status(400).json({ message: 'Target wajib diisi.' });
-  if (date && !validDate(date)) {
-    return res.status(400).json({ message: 'Tanggal target tidak valid.' });
-  }
-
-  const result = db.prepare(
-    'INSERT INTO goals (user_id, title, target_date) VALUES (?, ?, ?)'
-  ).run(req.user.id, title, date);
-
-  res.json({ id: result.lastInsertRowid });
-});
-
-app.put('/api/goals/:id', auth, (req, res) => {
-  db.prepare(
-    'UPDATE goals SET completed = ? WHERE id = ? AND user_id = ?'
-  ).run(req.body.completed ? 1 : 0, Number(req.params.id), req.user.id);
-
-  res.json({ message: 'Target diperbarui.' });
-});
-
-app.delete('/api/goals/:id', auth, (req, res) => {
-  db.prepare(
-    'DELETE FROM goals WHERE id = ? AND user_id = ?'
-  ).run(Number(req.params.id), req.user.id);
-
-  res.json({ message: 'Target dihapus.' });
-});
-
-// STATE SYNC (salinan data lokal klien per akun)
-const RESERVED_STATE_KEYS = new Set([
-  'elipsSession', 'elipsTheme', 'elipsLang', 'elipsSidebarWidth'
-]);
-
-function sanitizeStateKeys(raw, rawTimes) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-
-  const keys = {};
-  const times = {};
-  let count = 0;
-
-  for (const [key, value] of Object.entries(raw)) {
-    if (count >= 200) return null;
-    if (typeof key !== 'string' || !key.startsWith('elips')) return null;
-    if (RESERVED_STATE_KEYS.has(key)) continue;
-    if (typeof value !== 'string') return null;
-
-    let stored = value;
-
-    if (/^elipsAccount_/.test(key)) {
-      try {
-        const account = JSON.parse(stored);
-        if (!account || typeof account !== 'object' || Array.isArray(account)) return null;
-        delete account.passwordHash;
-        stored = JSON.stringify(account);
-      } catch {
-        return null;
-      }
-    }
-
-    keys[key] = stored;
-    count++;
-  }
-
-  if (rawTimes && typeof rawTimes === 'object' && !Array.isArray(rawTimes)) {
-    for (const [key, value] of Object.entries(rawTimes)) {
-      if (typeof key !== 'string' || !key.startsWith('elips')) continue;
-      if (RESERVED_STATE_KEYS.has(key)) continue;
-      const stamp = Number(value);
-      if (!Number.isFinite(stamp) || stamp <= 0) continue;
-      times[key] = Math.round(stamp);
-    }
-  }
-
-  const payload = JSON.stringify({ format: 2, keys, times });
-  if (Buffer.byteLength(payload, 'utf8') > 15 * 1024 * 1024) return null;
-  return payload;
-}
-
-app.get('/api/state', auth, (req, res) => {
-  const row = db.prepare(
-    'SELECT data, updated_at_ms FROM user_state WHERE user_id = ?'
-  ).get(req.user.id);
-
-  if (!row) return res.json({ data: null, updatedAtMs: 0 });
-
-  let parsed = null;
-  try {
-    parsed = JSON.parse(row.data);
   } catch {
-    parsed = null;
+    // kolom sudah ada
   }
-
-  res.json({ data: parsed, updatedAtMs: row.updated_at_ms });
-});
-
-app.put('/api/state', auth, (req, res) => {
-  const payload = sanitizeStateKeys(
-    req.body && req.body.keys,
-    req.body && req.body.times
-  );
-
-  if (!payload) {
-    return res.status(400).json({ message: 'Data sinkronisasi tidak valid atau terlalu besar.' });
-  }
-
-  const now = Date.now();
-
-  db.prepare(`
-    INSERT INTO user_state (user_id, data, updated_at_ms)
-    VALUES (?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET
-      data = excluded.data,
-      updated_at_ms = excluded.updated_at_ms
-  `).run(req.user.id, payload, now);
-
-  res.json({ updatedAtMs: now });
-});
-
-// FOTO (disimpan sebagai file di server)
-const PHOTO_KINDS = new Set(['avatar', 'cover', 'diary']);
-
-app.get('/api/photos', auth, (req, res) => {
-  const rows = db.prepare(
-    'SELECT kind, path FROM photos WHERE user_id = ?'
-  ).all(req.user.id);
-
-  const photos = {};
-  rows.forEach(row => { photos[row.kind] = row.path; });
-
-  res.json({ photos });
-});
-
-app.post('/api/photos/:kind', auth, (req, res) => {
-  const kind = String(req.params.kind || '');
-
-  if (!PHOTO_KINDS.has(kind)) {
-    return res.status(400).json({ message: 'Jenis foto tidak dikenal.' });
-  }
-
-  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/
-    .exec(String(req.body.data || ''));
-
-  if (!match) {
-    return res.status(400).json({ message: 'Format foto tidak didukung.' });
-  }
-
-  const buffer = Buffer.from(match[2], 'base64');
-
-  if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
-    return res.status(400).json({ message: 'Ukuran foto maksimal 4 MB.' });
-  }
-
-  const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-  const filename = `${crypto.randomUUID()}.${ext}`;
-  fs.writeFileSync(path.join(uploadDir, filename), buffer);
-
-  const old = db.prepare(
-    'SELECT path FROM photos WHERE user_id = ? AND kind = ?'
-  ).get(req.user.id, kind);
-
-  if (old && old.path) {
-    const oldFile = path.join(uploadDir, path.basename(old.path));
-    if (fs.existsSync(oldFile)) fs.unlinkSync(oldFile);
-  }
-
-  const filePath = `/uploads/${filename}`;
-
-  db.prepare(`
-    INSERT INTO photos (user_id, kind, path, updated_at_ms)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id, kind) DO UPDATE SET
-      path = excluded.path,
-      updated_at_ms = excluded.updated_at_ms
-  `).run(req.user.id, kind, filePath, Date.now());
-
-  if (kind === 'avatar') {
-    db.prepare('UPDATE profiles SET avatar = ? WHERE user_id = ?')
-      .run(filePath, req.user.id);
-  }
-
-  res.json({ kind, url: filePath });
-});
-
-app.delete('/api/photos/:kind', auth, (req, res) => {
-  const kind = String(req.params.kind || '');
-
-  const row = db.prepare(
-    'SELECT path FROM photos WHERE user_id = ? AND kind = ?'
-  ).get(req.user.id, kind);
-
-  if (row && row.path) {
-    const file = path.join(uploadDir, path.basename(row.path));
-    if (fs.existsSync(file)) fs.unlinkSync(file);
-  }
-
-  db.prepare('DELETE FROM photos WHERE user_id = ? AND kind = ?')
-    .run(req.user.id, kind);
-
-  res.json({ message: 'Foto dihapus.' });
-});
-
-app.use('/api', (_req, res) => {
-  res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
-});
-
-app.get('/healthz', (_req, res) => {
-  res.status(200).type('text/plain').send('ok');
-});
-
-app.get('*', (_req, res) => {
-  res.sendFile(path.join(publicDir, 'index.html'));
-});
-
-app.listen(PORT, () => {
-  console.log(`ElipS berjalan di http://localhost:${PORT}`);
-});
-
-const HTTPS_PORT = Number(process.env.HTTPS_PORT || 3443);
-const certKey = path.join(__dirname, 'certs', 'server.key');
-const certCrt = path.join(__dirname, 'certs', 'server.crt');
-
-if (HTTPS_PORT > 0 && fs.existsSync(certKey) && fs.existsSync(certCrt)) {
-  https.createServer({
-    key: fs.readFileSync(certKey),
-    cert: fs.readFileSync(certCrt)
-  }, app).listen(HTTPS_PORT, () => {
-    console.log(`ElipS HTTPS untuk HP: https://<IP-komputer>:${HTTPS_PORT}`);
-  });
 }
+
+async function start() {
+  await initDb();
+
+  app.listen(PORT, () => {
+    console.log(`ElipS berjalan di http://localhost:${PORT}`);
+    console.log(`   Database: ${db.kind === 'turso' ? 'Turso (cloud)' : 'SQLite (lokal)'} | Foto: ${storage.usingCloud ? 'Cloudflare R2' : 'disk lokal'}`);
+  });
+
+  const HTTPS_PORT = Number(process.env.HTTPS_PORT || 3443);
+  const certKey = path.join(__dirname, 'certs', 'server.key');
+  const certCrt = path.join(__dirname, 'certs', 'server.crt');
+
+  if (HTTPS_PORT > 0 && fs.existsSync(certKey) && fs.existsSync(certCrt)) {
+    https.createServer({
+      key: fs.readFileSync(certKey),
+      cert: fs.readFileSync(certCrt)
+    }, app).listen(HTTPS_PORT, () => {
+      console.log(`ElipS HTTPS untuk HP: https://<IP-komputer>:${HTTPS_PORT}`);
+    });
+  }
+}
+
+start().catch(err => {
+  console.error('Gagal menjalankan ElipS:', err);
+  process.exit(1);
+});
