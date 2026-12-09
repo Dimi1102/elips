@@ -53,8 +53,31 @@ function cleanText(value, max = 5000) {
 }
 
 app.use(helmet({ contentSecurityPolicy: false }));
-app.use(express.json({ limit: '20mb' }));
+// Batas body dibuat < 4,5 MB karena Vercel (serverless) menolak body di atas ~4,5 MB.
+app.use(express.json({ limit: '4500kb' }));
 app.use(cookieParser());
+
+// Di serverless (Vercel) tiap request bisa jalan di "cold start" berbeda,
+// jadi pastikan skema database dibuat sekali saja lalu hasilnya di-cache.
+let dbReady = null;
+function ensureDb() {
+  if (!dbReady) {
+    dbReady = initDb().catch(err => {
+      dbReady = null;
+      throw err;
+    });
+  }
+  return dbReady;
+}
+
+app.use(async (_req, _res, next) => {
+  try {
+    await ensureDb();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -671,8 +694,8 @@ app.post('/api/photos/:kind', auth, async (req, res) => {
 
   const buffer = Buffer.from(match[2], 'base64');
 
-  if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
-    return res.status(400).json({ message: 'Ukuran foto maksimal 4 MB.' });
+  if (!buffer.length || buffer.length > 3 * 1024 * 1024) {
+    return res.status(400).json({ message: 'Ukuran foto maksimal 3 MB.' });
   }
 
   const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
@@ -854,7 +877,7 @@ CREATE TABLE IF NOT EXISTS photos (
 }
 
 async function start() {
-  await initDb();
+  await ensureDb();
 
   app.listen(PORT, () => {
     console.log(`ElipS berjalan di http://localhost:${PORT}`);
@@ -875,7 +898,13 @@ async function start() {
   }
 }
 
-start().catch(err => {
-  console.error('Gagal menjalankan ElipS:', err);
-  process.exit(1);
-});
+// Dijalankan langsung (npm start / node server.js) → nyalakan server lokal.
+// Di serverless (Vercel) modul ini cukup di-import, tidak memanggil listen.
+if (require.main === module) {
+  start().catch(err => {
+    console.error('Gagal menjalankan ElipS:', err);
+    process.exit(1);
+  });
+}
+
+module.exports = app;

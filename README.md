@@ -15,7 +15,7 @@ ElipS adalah aplikasi journaling sederhana dengan akun username/password, My Dia
 6. Buka `http://localhost:3000`.
 
 ## Catatan deploy
-Aplikasi membutuhkan server Node.js. GitHub Pages saja tidak dapat menjalankan backend. Secara default ElipS menyimpan data di file SQLite lokal dan foto di disk — tapi di paket hosting gratis (mis. Render free) disk tidak persisten, jadi datanya akan hilang saat restart/redeploy.
+Aplikasi membutuhkan server Node.js. GitHub Pages saja tidak dapat menjalankan backend. Secara default ElipS menyimpan data di file SQLite lokal dan foto di disk — tapi di hosting gratis berbasis serverless (mis. Vercel) disk tidak persisten, jadi datanya akan hilang saat restart/redeploy.
 
 Agar bisa jalan **gratis total tanpa disk persisten**, ElipS mendukung dua layanan cloud gratis:
 - **Database** → [Turso](https://turso.tech) (libSQL). Aktif kalau `TURSO_DATABASE_URL` diisi.
@@ -26,8 +26,14 @@ Kalau kedua-duanya kosong, ElipS otomatis memakai penyimpanan lokal (SQLite file
 ## Catatan fitur
 Recap mingguan saat ini adalah statistik jumlah tulisan, perkiraan jumlah kata, dan jumlah hari menulis; bukan diagnosis atau analisis psikologis. Musik membuka hasil pencarian Spotify/YouTube, bukan memutar audio langsung di dalam aplikasi. Karena akun hanya menggunakan username/password tanpa email/nomor telepon, fitur pemulihan password belum tersedia.
 
-## Deploy gratis (tanpa kartu)
-ElipS butuh server Node yang selalu hidup. Supaya tetap **gratis total**, data disimpan di cloud: database di Turso, foto di Cloudflare R2. Host yang dipakai: **Back4App Containers** (paket gratis, tanpa kartu, langsung build `Dockerfile` kita).
+## Deploy gratis (tanpa kartu) — Vercel (serverless, permanen)
+Host yang dipakai: **Vercel** — paket Hobby gratis permanen dan **tidak meminta kartu**. Karena Vercel berbasis serverless (tanpa disk tetap), data wajib disimpan di cloud: database di **Turso**, foto di **Cloudflare R2**.
+
+Kode sudah disesuaikan untuk serverless:
+- `api/index.js` = titik masuk fungsi serverless yang meneruskan semua request ke Express di `server.js`.
+- `vercel.json` = mengarahkan semua rute ke fungsi tersebut + menyertakan folder `public`.
+- Upload foto dibatasi **3 MB** (batas body serverless Vercel ±4,5 MB).
+- Skema database dibuat sekali per instance lewat `ensureDb()` (aman untuk cold start).
 
 ### 1. Siapkan database Turso
 1. Daftar gratis di https://turso.tech lalu install CLI-nya (atau pakai dashboard web).
@@ -41,23 +47,19 @@ ElipS butuh server Node yang selalu hidup. Supaya tetap **gratis total**, data d
 3. Catat **endpoint S3** bucket (format `https://<account-id>.r2.cloudflarestorage.com`) → `R2_ENDPOINT`, dan nama bucket → `R2_BUCKET`.
 4. Buat **R2 API Token** dengan izin Object Read & Write → simpan **Access Key ID** ke `R2_ACCESS_KEY_ID` dan **Secret Access Key** ke `R2_SECRET_ACCESS_KEY`.
 
-### 3. Deploy ke Back4App Containers (gratis, tanpa kartu)
-Repo ini sudah punya `Dockerfile`, jadi Back4App tinggal build dari GitHub.
-1. Buat akun gratis di https://www.back4app.com (tidak diminta kartu).
-2. **Build new app** → pilih **Containers as a Service (CaaS)** → beri nama, mis. `elips`.
-3. Hubungkan **GitHub** → pilih repo `elips` → branch `main`. Back4App akan build `Dockerfile`.
-4. Buka tab **Environment Variables / Settings** dan tambahkan:
-   - `JWT_SECRET` (string acak ≥32 karakter)
+### 3. Deploy ke Vercel (gratis, tanpa kartu)
+1. Push repo ini ke GitHub (lihat bagian bawah).
+2. Buka https://vercel.com → **Sign up / Log in with GitHub** (tidak diminta kartu).
+3. **Add New… → Project** → **Import Git Repository** → pilih repo `elips`.
+4. **Framework Preset**: pilih **Other** (biarkan Build/Output Command kosong; Vercel otomatis mendeteksi `api/` dan `vercel.json`). Root Directory: `ElipS` kalau repo berisi folder `ElipS`.
+5. Buka **Environment Variables**, tambahkan (untuk Production + Preview):
+   - `JWT_SECRET` = string acak ≥32 karakter
    - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
    - `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
-   - Port: **3000** (sesuai `EXPOSE 3000` di Dockerfile)
-5. Klik **Deploy**. Setelah build selesai, ElipS live di URL yang diberikan Back4App.
+   - `NODE_ENV` = `production`
+6. Klik **Deploy**. Setelah selesai, ElipS live di `https://<nama>.vercel.app` — permanen, tanpa kartu.
 
-Catatan: container gratis Back4App berjalan dengan resource terbatas dan bisa berhenti saat lama tidak ada trafik; akan menyala lagi otomatis saat dibuka (kunjungan pertama terasa lambat). Data tetap aman di Turso (database) dan R2 (foto).
-
-### Alternatif lain (kalau perlu)
-- **Render** — paket gratis tetap gratis, tapi saat ini meminta verifikasi kartu (hold sementara, bukan biaya). Blueprint di `render.yaml` sudah siap.
-- **Vercel/Netlify** — gratis tanpa kartu, tapi berbasis serverless sehingga kode perlu disesuaikan.
+Catatan: pada paket gratis, fungsi serverless "tidur" saat tidak ada trafik; kunjungan pertama setelah lama menganggur terasa sedikit lambat (cold start). Data tetap aman di Turso (database) dan R2 (foto).
 
 ### Push ke GitHub
 ```
