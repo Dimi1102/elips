@@ -1,3 +1,13 @@
+---
+title: ElipS
+emoji: 📖
+colorFrom: purple
+colorTo: pink
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # ElipS
 
 ElipS adalah aplikasi journaling sederhana dengan akun username/password, My Diary, Daily Journal, Mood Tracker, kalender, dan recap aktivitas mingguan.
@@ -26,8 +36,8 @@ Kalau kedua-duanya kosong, ElipS otomatis memakai penyimpanan lokal (SQLite file
 ## Catatan fitur
 Recap mingguan saat ini adalah statistik jumlah tulisan, perkiraan jumlah kata, dan jumlah hari menulis; bukan diagnosis atau analisis psikologis. Musik membuka hasil pencarian Spotify/YouTube, bukan memutar audio langsung di dalam aplikasi. Karena akun hanya menggunakan username/password tanpa email/nomor telepon, fitur pemulihan password belum tersedia.
 
-## Deploy ke Render (gratis total)
-ElipS butuh server Node yang selalu hidup. Supaya tetap **gratis** (paket Render free tidak punya disk persisten), data disimpan di cloud: database di Turso, foto di Cloudflare R2.
+## Deploy gratis (tanpa kartu)
+ElipS butuh server Node yang selalu hidup. Supaya tetap **gratis total**, data disimpan di cloud: database di Turso, foto di Cloudflare R2. Host-nya bisa Render (perlu verifikasi kartu) atau **Hugging Face Spaces** (Docker, tanpa kartu).
 
 ### 1. Siapkan database Turso
 1. Daftar gratis di https://turso.tech lalu install CLI-nya (atau pakai dashboard web).
@@ -41,15 +51,31 @@ ElipS butuh server Node yang selalu hidup. Supaya tetap **gratis** (paket Render
 3. Catat **endpoint S3** bucket (format `https://<account-id>.r2.cloudflarestorage.com`) → `R2_ENDPOINT`, dan nama bucket → `R2_BUCKET`.
 4. Buat **R2 API Token** dengan izin Object Read & Write → simpan **Access Key ID** ke `R2_ACCESS_KEY_ID` dan **Secret Access Key** ke `R2_SECRET_ACCESS_KEY`.
 
-### 3. Deploy di Render
-1. Buat akun di https://render.com lalu hubungkan akun GitHub.
-2. Push folder `ElipS` ini ke sebuah repo GitHub (langkah git di bawah).
-3. Di Render pilih **New > Blueprint**, lalu pilih repo tersebut. Render membaca `render.yaml` dan menyiapkan service (paket **free**).
-4. Saat diminta, isi nilai `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, dan `R2_*` (blueprint menandainya `sync: false` supaya kamu memasukkan sendiri).
-5. Klik **Apply** dan tunggu build selesai. ElipS live di `https://<nama-service>.onrender.com`.
-6. Data aman karena tersimpan di Turso (database) dan R2 (foto), bukan di disk server.
+### 3a. Deploy ke Hugging Face Spaces (gratis, tanpa kartu) — rekomendasi
+Repo ini sudah menyertakan `Dockerfile` dan metadata Space di bagian atas README ini.
+1. Buat akun gratis di https://huggingface.co.
+2. Klik **New > Space** → beri nama, pilih **SDK: Docker** → **Create Space** (pilih visibility Public).
+3. Push kode ini ke repo Space tersebut. Cara termudah dari folder `ElipS`:
+   ```
+   git remote add hf https://huggingface.co/spaces/<username>/<nama-space>
+   git push hf main
+   ```
+   (login pakai **Access Token** Hugging Face yang punya akses Write; buat di https://huggingface.co/settings/tokens.)
+4. Di halaman Space → **Settings > Variables and secrets**, tambahkan sebagai **Secret**:
+   `JWT_SECRET` (string acak ≥32 karakter), `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`.
+5. Space akan build otomatis; setelah selesai, ElipS live di `https://<username>-<nama-space>.hf.space`.
+6. Data aman di Turso (database) dan R2 (foto), bukan di disk server.
 
-Variabel penting yang diatur blueprint: `JWT_SECRET` (dibuat acak otomatis), `NODE_ENV=production`, `NODE_VERSION=22`, plus kredensial Turso & R2 yang kamu isi.
+Catatan: Space gratis bisa "tidur" saat lama tak dipakai dan bangun otomatis saat dibuka lagi (agak lambat beberapa detik saat pertama buka).
+
+### 3b. Alternatif: Render (butuh verifikasi kartu)
+Render paket gratis **tetap gratis**, tapi sekarang meminta verifikasi kartu (hold sementara $1, otomatis dilepas — bukan biaya).
+1. Buat akun di https://render.com lalu hubungkan akun GitHub.
+2. Di Render pilih **New > Blueprint**, lalu pilih repo GitHub ini. Render membaca `render.yaml` (paket **free**).
+3. Saat diminta, isi nilai `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, dan `R2_*`.
+4. Klik **Apply**. ElipS live di `https://<nama-service>.onrender.com`.
+
+`render.yaml` mengatur `JWT_SECRET` (dibuat acak otomatis), `NODE_ENV=production`, `NODE_VERSION=22`, plus kredensial Turso & R2 yang kamu isi.
 
 ### Push ke GitHub
 ```
