@@ -17,17 +17,17 @@ ElipS adalah aplikasi journaling sederhana dengan akun username/password, My Dia
 ## Catatan deploy
 Aplikasi membutuhkan server Node.js. GitHub Pages saja tidak dapat menjalankan backend. Secara default ElipS menyimpan data di file SQLite lokal dan foto di disk — tapi di hosting gratis berbasis serverless (mis. Vercel) disk tidak persisten, jadi datanya akan hilang saat restart/redeploy.
 
-Agar bisa jalan **gratis total tanpa disk persisten**, ElipS mendukung dua layanan cloud gratis:
+Agar bisa jalan **gratis total tanpa disk persisten**, ElipS memakai:
 - **Database** → [Turso](https://turso.tech) (libSQL). Aktif kalau `TURSO_DATABASE_URL` diisi.
-- **Foto** → [Cloudflare R2](https://developers.cloudflare.com/r2/) (penyimpanan objek, gratis 10 GB). Aktif kalau `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` diisi.
+- **Foto** → otomatis ikut tersimpan di database Turso (tabel `files`) saat mode cloud, jadi **tidak perlu layanan tambahan dan tidak butuh kartu**. Cloudflare R2 tetap didukung sebagai opsi kalau `R2_*` diisi, tapi R2 kini mewajibkan kartu, jadi biasanya cukup pakai database.
 
-Kalau kedua-duanya kosong, ElipS otomatis memakai penyimpanan lokal (SQLite file + folder `public/uploads`) — cocok untuk development di komputer sendiri.
+Kalau `TURSO_DATABASE_URL` kosong, ElipS memakai penyimpanan lokal (file SQLite + folder `public/uploads`) — cocok untuk development di komputer sendiri.
 
 ## Catatan fitur
 Recap mingguan saat ini adalah statistik jumlah tulisan, perkiraan jumlah kata, dan jumlah hari menulis; bukan diagnosis atau analisis psikologis. Musik membuka hasil pencarian Spotify/YouTube, bukan memutar audio langsung di dalam aplikasi. Karena akun hanya menggunakan username/password tanpa email/nomor telepon, fitur pemulihan password belum tersedia.
 
 ## Deploy gratis (tanpa kartu) — Vercel (serverless, permanen)
-Host yang dipakai: **Vercel** — paket Hobby gratis permanen dan **tidak meminta kartu**. Karena Vercel berbasis serverless (tanpa disk tetap), data wajib disimpan di cloud: database di **Turso**, foto di **Cloudflare R2**.
+Host yang dipakai: **Vercel** — paket Hobby gratis permanen dan **tidak meminta kartu**. Karena Vercel berbasis serverless (tanpa disk tetap), data disimpan di cloud: database **dan** foto di **Turso** (satu layanan, tanpa kartu, tanpa akun tambahan).
 
 Kode sudah disesuaikan untuk serverless:
 - `api/index.js` = titik masuk fungsi serverless yang meneruskan semua request ke Express di `server.js`.
@@ -41,11 +41,9 @@ Kode sudah disesuaikan untuk serverless:
 3. Ambil URL koneksi: `turso db show elips --url` → nilai ini untuk `TURSO_DATABASE_URL` (format `libsql://...`).
 4. Buat token: `turso db tokens create elips` → nilai ini untuk `TURSO_AUTH_TOKEN`.
 
-### 2. Siapkan penyimpanan foto Cloudflare R2
-1. Daftar gratis di https://dash.cloudflare.com lalu buka menu **R2**.
-2. Buat bucket, contoh `elips-photos`.
-3. Catat **endpoint S3** bucket (format `https://<account-id>.r2.cloudflarestorage.com`) → `R2_ENDPOINT`, dan nama bucket → `R2_BUCKET`.
-4. Buat **R2 API Token** dengan izin Object Read & Write → simpan **Access Key ID** ke `R2_ACCESS_KEY_ID` dan **Secret Access Key** ke `R2_SECRET_ACCESS_KEY`.
+### 2. Foto — tidak perlu setup apa-apa
+Saat `TURSO_DATABASE_URL` terisi, foto otomatis disimpan di tabel `files` di database Turso. Tidak perlu bikin bucket atau akun storage tambahan, dan **tidak butuh kartu**.
+(Alternatif opsional: kalau punya kartu dan mau pakai Cloudflare R2, isi `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — nanti R2 yang dipakai.)
 
 ### 3. Deploy ke Vercel (gratis, tanpa kartu)
 1. Push repo ini ke GitHub (lihat bagian bawah).
@@ -54,12 +52,11 @@ Kode sudah disesuaikan untuk serverless:
 4. **Framework Preset**: pilih **Other** (biarkan Build/Output Command kosong; Vercel otomatis mendeteksi `api/` dan `vercel.json`). Root Directory: `ElipS` kalau repo berisi folder `ElipS`.
 5. Buka **Environment Variables**, tambahkan (untuk Production + Preview):
    - `JWT_SECRET` = string acak ≥32 karakter
-   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`
-   - `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`
+   - `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` (dari langkah 1, atau otomatis lewat integrasi Turso Vercel)
    - `NODE_ENV` = `production`
 6. Klik **Deploy**. Setelah selesai, ElipS live di `https://<nama>.vercel.app` — permanen, tanpa kartu.
 
-Catatan: pada paket gratis, fungsi serverless "tidur" saat tidak ada trafik; kunjungan pertama setelah lama menganggur terasa sedikit lambat (cold start). Data tetap aman di Turso (database) dan R2 (foto).
+Catatan: pada paket gratis, fungsi serverless "tidur" saat tidak ada trafik; kunjungan pertama setelah lama menganggur terasa sedikit lambat (cold start). Database dan foto tetap aman di Turso.
 
 ### Push ke GitHub
 ```

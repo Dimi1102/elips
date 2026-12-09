@@ -1,18 +1,23 @@
 /* ============================================================
    storage.js — penyimpanan berkas (foto & avatar) ElipS
-   - Lokal (development) : file ditulis ke ./public/uploads
-   - Cloud (production)  : Cloudflare R2 (kompatibel S3), aktif kalau
-                           env R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID,
-                           R2_SECRET_ACCESS_KEY terisi.
+   Tiga mode, dipilih otomatis sesuai konfigurasi:
 
-   Foto tetap diakses lewat URL "/uploads/<nama>" — di cloud server
-   memproksikan permintaan itu ke R2, jadi tidak ada perubahan di frontend.
+   1. Cloudflare R2 (kalau R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID,
+      R2_SECRET_ACCESS_KEY terisi) — untuk yang punya kartu.
+   2. Database (kalau pakai Turso/cloud tanpa R2) — berkas disimpan
+      sebagai base64 di tabel `files`. GRATIS, tanpa kartu, tanpa
+      akun tambahan. Ini mode default di Vercel.
+   3. Disk lokal (dev di komputer) — ditulis ke ./public/uploads.
+
+   Foto tetap diakses lewat URL "/uploads/<nama>", jadi frontend
+   tidak perlu tahu berkas sebenarnya disimpan di mana.
    ============================================================ */
 
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const db = require('./db');
 
 const uploadDir = process.env.UPLOAD_DIR
   ? path.resolve(process.env.UPLOAD_DIR)
@@ -26,6 +31,9 @@ const R2 = {
 };
 
 const usingCloud = !!(R2.endpoint && R2.bucket && R2.keyId && R2.secret);
+// Pakai DB sebagai penyimpanan kalau cloud (Turso) tapi tidak ada R2.
+// Di serverless (Vercel) disk tidak bisa ditulis, jadi DB yang dipakai.
+const useDb = !usingCloud && db.kind === 'turso';
 let s3 = null;
 
 if (usingCloud) {
@@ -35,7 +43,7 @@ if (usingCloud) {
     endpoint: R2.endpoint,
     credentials: { accessKeyId: R2.keyId, secretAccessKey: R2.secret }
   });
-} else {
+} else if (!useDb) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
@@ -55,6 +63,12 @@ async function putFile(name, buffer, contentType) {
       Body: buffer,
       ContentType: contentType || 'application/octet-stream'
     }));
+  } else if (useDb) {
+    await db.prepare(`
+      INSERT INTO files (name, type, data, created_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET type = excluded.type, data = excluded.data
+    `).run(key, contentType || 'application/octet-stream', buffer.toString('base64'), Date.now());
   } else {
     fs.writeFileSync(path.join(uploadDir, key), buffer);
   }
@@ -73,6 +87,8 @@ async function removeFile(value) {
     } catch {
       // berkas mungkin sudah tidak ada
     }
+  } else if (useDb) {
+    await db.prepare('DELETE FROM files WHERE name = ?').run(key);
   } else {
     const file = path.join(uploadDir, key);
     if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -94,6 +110,14 @@ async function sendFile(res, name) {
     } catch {
       res.status(404).end();
     }
+  } else if (useDb) {
+    const row = await db.prepare('SELECT type, data FROM files WHERE name = ?').get(key);
+    if (!row) return res.status(404).end();
+    const buffer = Buffer.from(row.data, 'base64');
+    res.setHeader('Content-Type', row.type || 'application/octet-stream');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(buffer);
   } else {
     const file = path.join(uploadDir, key);
     if (!fs.existsSync(file)) return res.status(404).end();

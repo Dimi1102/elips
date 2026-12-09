@@ -863,6 +863,13 @@ CREATE TABLE IF NOT EXISTS photos (
   PRIMARY KEY (user_id, kind),
   FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS files (
+  name TEXT PRIMARY KEY,
+  type TEXT DEFAULT '',
+  data TEXT NOT NULL,
+  created_at INTEGER DEFAULT 0
+);
 `);
 
   try {
@@ -881,7 +888,7 @@ async function start() {
 
   app.listen(PORT, () => {
     console.log(`ElipS berjalan di http://localhost:${PORT}`);
-    console.log(`   Database: ${db.kind === 'turso' ? 'Turso (cloud)' : 'SQLite (lokal)'} | Foto: ${storage.usingCloud ? 'Cloudflare R2' : 'disk lokal'}`);
+    console.log(`   Database: ${db.kind === 'turso' ? 'Turso (cloud)' : 'SQLite (lokal)'} | Foto: ${storage.usingCloud ? 'Cloudflare R2' : db.kind === 'turso' ? 'database (Turso)' : 'disk lokal'}`);
   });
 
   const HTTPS_PORT = Number(process.env.HTTPS_PORT || 3443);
