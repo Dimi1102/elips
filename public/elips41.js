@@ -4011,25 +4011,18 @@ function syncCompanionExtras41() {
     });
 }
 
-/* ---------- TULIS DIARI DENGAN SUARA ---------- */
+/* ---------- TULIS DIARI DENGAN SUARA (REAL-TIME MURNI) ---------- */
 
 let diaryMicOn41 = false;
 let diaryMicRec41 = null;
-let diaryMicInterim41 = "";
-let diaryMicTold41 = false;
+let diaryMicLiveSpan41 = null;
 
 function diarySpeechCtor41() {
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
 
 function diarySpeechLang41() {
-    return { id: "id-ID", en: "en-US", es: "es-ES", ja: "ja-JP" }[lang] || "en-US";
-}
-
-function diaryMicLabel41(listening) {
-    return listening
-        ? pick4("Berhenti", "Stop", "Detener", "止める")
-        : pick4("Bicara", "Speak", "Hablar", "話す");
+    return { id: "id-ID", en: "en-US", es: "es-ES", ja: "ja-JP" }[lang] || "id-ID";
 }
 
 function setDiaryMicUI41() {
@@ -4040,121 +4033,96 @@ function setDiaryMicUI41() {
     button.setAttribute("aria-pressed", diaryMicOn41 ? "true" : "false");
 
     const label = $("diaryMicLabel41");
-    if (label) label.textContent = diaryMicLabel41(diaryMicOn41);
-
-    button.title = diaryMicOn41
-        ? pick4("Hentikan mikrofon", "Stop the microphone", "Detener el micrófono", "マイクを止める")
-        : pick4("Tulis diari dengan suara, tanpa mengetik", "Write your diary by voice, no typing", "Escribe tu diario con la voz, sin teclear", "声で日記を書けるよ。タイピングはいらない。");
-
-    const status = $("diaryMicStatus41");
-    if (!status) return;
-
-    if (!diaryMicOn41) {
-        status.textContent = "";
-        return;
+    if (label) {
+        label.textContent = diaryMicOn41
+            ? pick4("Berhenti", "Stop", "Detener", "止める")
+            : pick4("Bicara", "Speak", "Hablar", "話す");
     }
 
-    const interim = diaryMicInterim41.trim();
-    status.textContent = interim
-        ? "“" + (interim.length > 38 ? interim.slice(-38) : interim) + "”"
-        : pick4("Mendengarkan…", "Listening…", "Escuchando…", "聞いてるよ…");
+    const status = $("diaryMicStatus41");
+    if (status) {
+        status.textContent = diaryMicOn41
+            ? pick4("Mendengarkan langsung…", "Listening live…", "Escuchando en vivo…", "聞き取り中…")
+            : "";
+    }
 }
 
-function insertDiaryDictation41(text) {
+function ensureLiveSpan41(editor) {
+    if (diaryMicLiveSpan41 && editor.contains(diaryMicLiveSpan41)) {
+        return diaryMicLiveSpan41;
+    }
+    const span = document.createElement("span");
+    span.className = "diary-live-interim41";
+    span.style.opacity = "0.6";
+
+    const current = editor.innerText || "";
+    if (current && !/\s$/.test(current)) {
+        editor.appendChild(document.createTextNode(" "));
+    }
+    editor.appendChild(span);
+    diaryMicLiveSpan41 = span;
+    return span;
+}
+
+function commitLiveSpeech41(finalText) {
     const editor = $("diaryContent");
     if (!editor) return;
 
-    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    const clean = String(finalText || "").replace(/\s+/g, " ").trim();
+    if (diaryMicLiveSpan41 && diaryMicLiveSpan41.parentNode) {
+        diaryMicLiveSpan41.remove();
+    }
+    diaryMicLiveSpan41 = null;
+
     if (!clean) return;
 
-    editor.focus();
-    const selection = window.getSelection();
-    let inside = false;
+    const current = editor.innerText || "";
+    const prefix = current && !/\s$/.test(current) ? " " : "";
+    editor.appendChild(document.createTextNode(prefix + clean + " "));
 
-    if (selection && selection.rangeCount) {
-        try { inside = editor.contains(selection.anchorNode); } catch (error) {}
-    }
-
-    if (inside) {
-        document.execCommand("insertText", false, clean + " ");
-    } else {
-        const current = editor.innerText || "";
-        const prefix = current && !/\s$/.test(current) ? " " : "";
-        editor.appendChild(document.createTextNode(prefix + clean + " "));
-
-        try {
-            const range = document.createRange();
-            range.selectNodeContents(editor);
-            range.collapse(false);
-            selection.removeAllRanges();
-            selection.addRange(range);
-        } catch (error) {}
-    }
+    try {
+        const range = document.createRange();
+        const sel = window.getSelection();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        sel.removeAllRanges();
+        sel.addRange(range);
+    } catch (e) {}
 
     editor.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function stopDiaryMic41(silent) {
     diaryMicOn41 = false;
-    diaryMicInterim41 = "";
+    if (diaryMicLiveSpan41) {
+        const leftover = diaryMicLiveSpan41.textContent;
+        commitLiveSpeech41(leftover);
+    }
 
     const rec = diaryMicRec41;
     diaryMicRec41 = null;
-
     if (rec) {
         rec.onresult = null;
         rec.onend = null;
         rec.onerror = null;
-        try { rec.stop(); } catch (error) {}
+        try { rec.stop(); } catch (e) {}
     }
-
     setDiaryMicUI41();
-
-    if (!silent) {
-        const status = $("diaryMicStatus41");
-        if (status) {
-            status.textContent = pick4(
-                "Mikrofon berhenti. Tulisanmu tetap di sini.",
-                "Microphone stopped. Your words are still here.",
-                "Micrófono detenido. Tus palabras siguen aquí.",
-                "マイクを止めたよ。書いた言葉はそのまま残ってる。"
-            );
-            setTimeout(() => {
-                const later = $("diaryMicStatus41");
-                if (later && !diaryMicOn41) later.textContent = "";
-            }, 4000);
-        }
-    }
 }
 
 function startDiaryMic41() {
-    if (window.isSecureContext === false) {
-        toast(pick4(
-            "Browser memblokir mikrofon di alamat http. Buka ElipS lewat https:// agar bisa bicara di HP.",
-            "Browsers block the microphone on http addresses. Open ElipS over https:// to use voice on your phone.",
-            "El navegador bloquea el micrófono en direcciones http. Abre ElipS con https:// para usar la voz en el móvil.",
-            "ブラウザはhttpのアドレスでマイクをブロックするよ。https://で開くとスマホでも声で書けるよ。"
-        ), 7600);
-        return;
-    }
-
     const Ctor = diarySpeechCtor41();
     if (!Ctor) {
-        toast(pick4(
-            "Browser ini belum mendukung mikrofon ElipS. Coba Chrome atau Edge, ya.",
-            "This browser doesn't support ElipS voice input yet. Try Chrome or Edge.",
-            "Este navegador aún no admite el micrófono de ElipS. Prueba Chrome o Edge.",
-            "このブラウザはまだ音声入力に対応していないよ。ChromeかEdgeを試してね。"
-        ), 6200);
-        return;
+        return toast(pick4("Browser belum mendukung mikrofon. Gunakan Chrome atau Edge.", "Browser doesn't support voice input. Use Chrome or Edge."));
     }
 
     stopDiaryMic41(true);
+    const editor = $("diaryContent");
+    if (editor) editor.focus();
 
     const rec = new Ctor();
     diaryMicRec41 = rec;
     diaryMicOn41 = true;
-    diaryMicInterim41 = "";
 
     rec.lang = diarySpeechLang41();
     rec.continuous = true;
@@ -4165,104 +4133,56 @@ function startDiaryMic41() {
         if (diaryMicRec41 !== rec) return;
         diaryMicOn41 = true;
         setDiaryMicUI41();
-
-        if (!diaryMicTold41) {
-            diaryMicTold41 = true;
-            companionSay(pick4(
-                "Mikrofon menyala. Aku dengar, kok. 🎙️",
-                "The mic is on. I'm listening. 🎙️",
-                "El micrófono está encendido. Habla despacio, te escucho. 🎙️",
-                "マイクが入ったよ。ゆっくり話してね、聞いてるから。🎙️"
-            ), 5200);
-        }
     };
 
     rec.onresult = event => {
         if (diaryMicRec41 !== rec) return;
+        const editor = $("diaryContent");
+        if (!editor) return;
 
-        let finalText = "";
-        let interim = "";
+        let finalBatch = "";
+        let interimBatch = "";
 
-        for (let index = event.resultIndex; index < event.results.length; index++) {
-            const result = event.results[index];
-            const piece = result[0] ? result[0].transcript : "";
-            if (result.isFinal) finalText += piece;
-            else interim += piece;
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            const transcript = res[0] ? res[0].transcript : "";
+            if (res.isFinal) finalBatch += transcript + " ";
+            else interimBatch += transcript;
         }
 
-        diaryMicInterim41 = interim.trim();
-        if (finalText.trim()) insertDiaryDictation41(finalText);
+        if (finalBatch.trim()) {
+            commitLiveSpeech41(finalBatch);
+        }
 
-        setDiaryMicUI41();
+        if (interimBatch.trim()) {
+            const span = ensureLiveSpan41(editor);
+            span.textContent = interimBatch.replace(/\s+/g, " ").trim();
+            editor.dispatchEvent(new Event("input", { bubbles: true }));
+        }
     };
 
     rec.onerror = event => {
-        if (diaryMicRec41 !== rec) return;
-
-        const reason = event && event.error;
-
-        if (reason === "not-allowed" || reason === "service-not-allowed") {
+        if (event && (event.error === "not-allowed" || event.error === "service-not-allowed")) {
             stopDiaryMic41(true);
-            toast(pick4(
-                "Izin mikrofon belum diberikan. Izinkan di browser, lalu coba lagi.",
-                "Microphone permission isn't granted. Allow it in the browser, then try again.",
-                "No se ha dado permiso al micrófono. Permítelo en el navegador y vuelve a intentarlo.",
-                "マイクの許可が必要だよ。ブラウザで許可してから、もう一度試してね。"
-            ), 6200);
-            return;
-        }
-
-        if (reason === "audio-capture") {
-            stopDiaryMic41(true);
-            toast(pick4(
-                "Mikrofon tidak terdeteksi. Pastikan perangkatnya tersambung.",
-                "No microphone detected. Make sure your device is connected.",
-                "No se detectó ningún micrófono. Comprueba la conexión.",
-                "マイクが見つからないみたい。接続を確認してね。"
-            ), 5600);
+            toast(pick4("Izin mikrofon ditolak. Aktifkan izin mikrofon di browser.", "Microphone permission denied."));
         }
     };
 
     rec.onend = () => {
-        if (diaryMicRec41 !== rec) return;
-        if (!diaryMicOn41) return;
-
-        if (document.hidden || document.body.classList.contains("privacy-locked41")) {
-            stopDiaryMic41(true);
-            return;
-        }
-
-        const page = document.querySelector(".page.active-page");
-        if (page && page.id !== "diary") {
-            stopDiaryMic41(true);
-            return;
-        }
-
-        setTimeout(() => {
-            if (!diaryMicOn41 || diaryMicRec41 !== rec) return;
-            try { rec.start(); } catch (error) {}
-        }, 450);
+        if (diaryMicRec41 !== rec || !diaryMicOn41) return;
+        try { rec.start(); } catch (e) {}
     };
 
     try {
         rec.start();
-    } catch (error) {
+    } catch (e) {
         stopDiaryMic41(true);
-        toast(pick4(
-            "Mikrofon tidak bisa dimulai sekarang. Coba lagi sebentar.",
-            "The microphone can't start right now. Try again in a moment.",
-            "El micrófono no puede iniciarse ahora. Inténtalo en un momento.",
-            "今はマイクを開始できないみたい。少ししてから試してね。"
-        ), 5200);
     }
 }
 
 function toggleDiaryMic41() {
-    if (diaryMicOn41) {
-        stopDiaryMic41();
-        return;
-    }
-    startDiaryMic41();
+    if (diaryMicOn41) stopDiaryMic41();
+    else startDiaryMic41();
 }
 
 function ensureDiaryMic41() {
@@ -4278,89 +4198,8 @@ function ensureDiaryMic41() {
 
         const save = footer.querySelector("button:not(.diary-mic41)");
         footer.insertBefore(wrap, save || null);
-
-        const button = $("diaryMic41");
-        if (button) button.addEventListener("click", toggleDiaryMic41);
+        $("diaryMic41").addEventListener("click", toggleDiaryMic41);
     }
-
-    if (!$("diaryMicStyles41")) {
-        const style = document.createElement("style");
-        style.id = "diaryMicStyles41";
-        style.textContent = `
-.diary-mic-wrap41 {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    min-width: 0;
-}
-.diary-mic41 {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 13px;
-    border: 1px solid var(--paper-border, var(--line));
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--paper-field, var(--surface-2)) 72%, transparent);
-    color: var(--paper-ink, var(--ink));
-    font-family: inherit;
-    font-size: 11.5px;
-    font-weight: 600;
-    letter-spacing: .2px;
-    cursor: pointer;
-    transition: border-color .18s, color .18s, background .18s, box-shadow .18s;
-}
-.paper-footer .diary-mic41 {
-    padding: 7px 13px;
-    border: 1px solid var(--paper-border, var(--line));
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--paper-field, var(--surface-2)) 72%, transparent);
-    color: var(--paper-ink, var(--ink));
-    font-size: 11.5px;
-    font-weight: 600;
-}
-.diary-mic41:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-}
-.paper-footer .diary-mic41:hover {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--paper-field, var(--surface-2)) 88%, transparent);
-    color: var(--accent);
-    transform: translateY(-1px);
-}
-.diary-mic41.listening41 {
-    border-color: #b74e66;
-    background: #b74e66;
-    color: #fff;
-    animation: micPulse41 1.5s ease-in-out infinite;
-}
-.paper-footer .diary-mic41.listening41 {
-    border-color: #b74e66;
-    background: #b74e66;
-    color: #fff;
-}
-.diary-mic41 .mic-ico41 { font-size: 13px; }
-#diaryMicStatus41 {
-    max-width: 220px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--paper-muted, var(--muted));
-    font-size: 10.5px;
-    letter-spacing: .2px;
-}
-@keyframes micPulse41 {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(183, 78, 102, .38); }
-    50% { box-shadow: 0 0 0 7px rgba(183, 78, 102, 0); }
-}
-@media (max-width: 680px) {
-    #diaryMicStatus41 { display: none; }
-}
-`;
-        document.head.appendChild(style);
-    }
-
     setDiaryMicUI41();
 }
 
@@ -4369,7 +4208,6 @@ saveDiary = function () {
     stopDiaryMic41(true);
     return baseSaveDiaryMic41();
 };
-
 /* ---------- FOTO PROFIL: CHECKLIST ---------- */
 
 function syncCropUseLabel41() {
@@ -12936,3 +12774,5 @@ navigate = function (page) {
     baseNavigateFeatures41(page);
     ensureNewFeatures41();
 };
+
+
