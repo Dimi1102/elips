@@ -1,4 +1,4 @@
-/* ============================================================
+﻿/* ============================================================
    ELIPS 4.1 — lapisan fitur
    dimuat setelah app.js:
    - chat teman yang lebih hidup + kosakata lebih luas
@@ -12672,7 +12672,7 @@ burnVent41 = function () {
 };
 
 /* ============================================================
-   SHAPE (BENTUK) DI CORAT-CORET
+   SHAPE (BENTUK) DI CORAT-CORET (FIXED)
    ============================================================ */
 
 const DOODLE_SHAPES41 = [
@@ -12785,26 +12785,29 @@ function drawShapePath41(from, to, shape) {
 function previewShape41(from, to) {
     const canvas = $("doodleCanvas41");
     if (!canvas || !doodleCtx41) return;
-    if (doodleShapeSnap41 && doodleShapeSnap41.complete && doodleShapeSnap41.naturalWidth) {
-        doodleCtx41.clearRect(0, 0, canvas.width, canvas.height);
-        doodleCtx41.drawImage(doodleShapeSnap41, 0, 0);
+    if (doodleShapeSnap41) {
+        doodleCtx41.putImageData(doodleShapeSnap41, 0, 0);
     }
     drawShapePath41(from, to, doodleShape41);
 }
 
 initDoodle41 = function () {
-    const canvas = $("doodleCanvas41");
-    if (!canvas) return;
+    const oldCanvas = $("doodleCanvas41");
+    if (!oldCanvas) return;
 
     renderDoodleBrushes41();
     renderDoodleColors41();
     renderDoodleBgs41();
     renderDoodleShapes41();
 
-    if (canvas.dataset.wired41) return;
-    canvas.dataset.wired41 = "1";
+    if (oldCanvas.dataset.shapeWired41) return;
 
-    doodleCtx41 = canvas.getContext("2d");
+    const canvas = oldCanvas.cloneNode(true);
+    oldCanvas.parentNode.replaceChild(canvas, oldCanvas);
+    canvas.dataset.wired41 = "1";
+    canvas.dataset.shapeWired41 = "1";
+
+    doodleCtx41 = canvas.getContext("2d", { willReadFrequently: true });
     paintDoodleBg41();
     doodleHistory41 = [];
     doodleHistoryIndex41 = -1;
@@ -12831,9 +12834,7 @@ initDoodle41 = function () {
             doodleShapeDrawing41 = true;
             doodleShapeStart41 = point(event);
             try {
-                const snap = new Image();
-                snap.src = canvas.toDataURL("image/png");
-                doodleShapeSnap41 = snap;
+                doodleShapeSnap41 = doodleCtx41.getImageData(0, 0, canvas.width, canvas.height);
             } catch (error) { doodleShapeSnap41 = null; }
             try { canvas.setPointerCapture(event.pointerId); } catch (error) {}
             event.preventDefault();
@@ -12910,6 +12911,7 @@ function ensureNewFeatures41() {
     ensureMmpPlaylist41();
     ensureBurnExtras41();
     ensureDoodleShapes41();
+    initDoodle41();
 }
 
 ensureNewFeatures41();
