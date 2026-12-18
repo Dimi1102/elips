@@ -1,6 +1,18 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+    <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "ElipS",
+  "alternateName": "ElipS Ruang Pribadimu",
+  "applicationCategory": "LifestyleApplication",
+  "operatingSystem": "Web",
+  "url": "https://vercel.app",
+  "description": "ElipS adalah aplikasi web ruang jurnal pribadi gratis untuk menulis diari harian, mencatat mood, menyimpan momen foto, dan mengatur kalender bersama teman."
+}
+</script>
     <link rel="icon" type="image/png" sizes="144x144" href="/logo.png?v=4" />
     <link rel="apple-touch-icon" href="/logo.png?v=4" />
 <script type="application/ld+json">
@@ -32,13 +44,46 @@
     <link rel="stylesheet" href="elips41.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+    <style>
+      .doodle-shapes41 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 0;
+      }
+      .doodle-shapes41 .shape-label {
+        font-size: 13px;
+        opacity: 0.85;
+        margin-right: 4px;
+      }
+      .doodle-shape-btn {
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.06);
+        color: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .doodle-shape-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .doodle-shape-btn.active {
+        background: rgba(74, 222, 128, 0.2);
+        border-color: #4ade80;
+        color: #4ade80;
+        font-weight: 600;
+      }
+    </style>
 </head>
 <body>
     <!-- Tombol Dukungan / Donasi -->
 <div style="text-align: center; margin: 16px auto;">
-  <a 
-    href="https://saweria.co" 
-    target="_blank" 
+  <a
+    href="https://saweria.co"
+    target="_blank"
     rel="noopener noreferrer"
     style="display: inline-block; background-color: #f59e0b; color: #111827; font-family: sans-serif; font-size: 14px; font-weight: 600; padding: 10px 18px; border-radius: 9999px; text-decoration: none; box-shadow: 0 2px 6px rgba(0,0,0,0.15);"
   >
@@ -68,8 +113,7 @@
 </script>
 <script data-cfasync="false" src="https://bicea.org/22/68667f86afbff12619cc072e1f316ee3"></script>
     </div>
-  </body>
-</html>
+
     <!-- LOGIN -->
     <section id="authScreen" class="auth-screen">
         <div class="auth-bg" aria-hidden="true">
@@ -493,6 +537,16 @@
                         <p>Nggak semua perasaan harus jadi kata. Kadang cukup digambar.</p>
                         <div class="doodle-tools41">
                             <div class="doodle-brushes41" id="doodleBrushes41"></div>
+                            <div class="doodle-shapes41" id="doodleShapes41" role="group" aria-label="Bentuk">
+                                <span class="shape-label">Bentuk:</span>
+                                <button type="button" class="doodle-shape-btn active" data-elips-shape="free">✎ Bebas</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="line">／ Garis</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="rect">▢ Kotak</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="circle">◯ Bulat</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="triangle">△ Segitiga</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="arrow">➤ Panah</button>
+                                <button type="button" class="doodle-shape-btn" data-elips-shape="star">★ Bintang</button>
+                            </div>
                             <div class="doodle-colors41" id="doodleColors41"></div>
                             <div class="doodle-tool-row41">
                                 <label class="doodle-size41">Tebal
@@ -888,5 +942,160 @@
 
     <script src="app.js"></script>
     <script src="elips41.js"></script>
+    <script>
+      (function () {
+        const canvas = document.getElementById("doodleCanvas41");
+        const shapeContainer = document.getElementById("doodleShapes41");
+        if (!canvas || !shapeContainer) return;
+
+        const ctx = canvas.getContext("2d");
+        let activeShape = "free";
+        let isDraggingShape = false;
+        let startPt = { x: 0, y: 0 };
+        let baseSnapshot = null;
+
+        shapeContainer.querySelectorAll(".doodle-shape-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            shapeContainer.querySelectorAll(".doodle-shape-btn").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            activeShape = btn.dataset.elipsShape || "free";
+
+            // Jika pilih shape selain bebas, nonaktifkan mode penghapus bila sedang aktif
+            const eraserBtn = document.getElementById("doodleEraser41");
+            if (activeShape !== "free" && eraserBtn && eraserBtn.classList.contains("active") && typeof toggleDoodleEraser41 === "function") {
+              toggleDoodleEraser41();
+            }
+          });
+        });
+
+        function getCanvasPoint(e) {
+          const rect = canvas.getBoundingClientRect();
+          const scaleX = canvas.width / rect.width;
+          const scaleY = canvas.height / rect.height;
+          const touch = e.touches && e.touches[0] ? e.touches[0] : (e.changedTouches && e.changedTouches[0]);
+          const clientX = touch ? touch.clientX : e.clientX;
+          const clientY = touch ? touch.clientY : e.clientY;
+          return {
+            x: (clientX - rect.left) * scaleX,
+            y: (clientY - rect.top) * scaleY,
+          };
+        }
+
+        function getCurrentColor() {
+          const activeColor = document.querySelector("#doodleColors41 .active, #doodleColors41 [data-color].active");
+          if (activeColor) {
+            return activeColor.dataset.color || activeColor.style.backgroundColor || "#1e1b2e";
+          }
+          return "#1e1b2e";
+        }
+
+        function getCurrentWidth() {
+          const sizeEl = document.getElementById("doodleSize41");
+          return sizeEl ? Number(sizeEl.value) || 6 : 6;
+        }
+
+        function getCurrentOpacity() {
+          const opEl = document.getElementById("doodleOpacity41");
+          return opEl ? (Number(opEl.value) || 100) / 100 : 1;
+        }
+
+        function renderShape(x1, y1, x2, y2) {
+          ctx.save();
+          ctx.strokeStyle = getCurrentColor();
+          ctx.lineWidth = getCurrentWidth();
+          ctx.globalAlpha = getCurrentOpacity();
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.beginPath();
+
+          if (activeShape === "line") {
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.stroke();
+          } else if (activeShape === "rect") {
+            ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+          } else if (activeShape === "circle") {
+            const rx = Math.abs(x2 - x1) / 2;
+            const ry = Math.abs(y2 - y1) / 2;
+            const cx = x1 + (x2 - x1) / 2;
+            const cy = y1 + (y2 - y1) / 2;
+            ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          } else if (activeShape === "triangle") {
+            ctx.moveTo((x1 + x2) / 2, y1);
+            ctx.lineTo(x1, y2);
+            ctx.lineTo(x2, y2);
+            ctx.closePath();
+            ctx.stroke();
+          } else if (activeShape === "arrow") {
+            const lw = ctx.lineWidth;
+            const headLen = Math.max(16, lw * 3.5);
+            const angle = Math.atan2(y2 - y1, x2 - x1);
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+            ctx.moveTo(x2, y2);
+            ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+            ctx.stroke();
+          } else if (activeShape === "star") {
+            const cx = (x1 + x2) / 2;
+            const cy = (y1 + y2) / 2;
+            const outerR = Math.hypot(x2 - x1, y2 - y1) / 2;
+            const innerR = outerR * 0.45;
+            const spikes = 5;
+            let rot = (Math.PI / 2) * 3;
+            const step = Math.PI / spikes;
+            ctx.moveTo(cx, cy - outerR);
+            for (let i = 0; i < spikes; i++) {
+              ctx.lineTo(cx + Math.cos(rot) * outerR, cy + Math.sin(rot) * outerR);
+              rot += step;
+              ctx.lineTo(cx + Math.cos(rot) * innerR, cy + Math.sin(rot) * innerR);
+              rot += step;
+            }
+            ctx.closePath();
+            ctx.stroke();
+          }
+
+          ctx.restore();
+        }
+
+        function onDown(e) {
+          if (activeShape === "free") return;
+          e.stopPropagation();
+          isDraggingShape = true;
+          startPt = getCanvasPoint(e);
+          baseSnapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        }
+
+        function onMove(e) {
+          if (!isDraggingShape || activeShape === "free" || !baseSnapshot) return;
+          e.stopPropagation();
+          const pt = getCanvasPoint(e);
+          ctx.putImageData(baseSnapshot, 0, 0);
+          renderShape(startPt.x, startPt.y, pt.x, pt.y);
+        }
+
+        function onUp(e) {
+          if (!isDraggingShape) return;
+          e.stopPropagation();
+          const pt = getCanvasPoint(e);
+          if (baseSnapshot) {
+            ctx.putImageData(baseSnapshot, 0, 0);
+          }
+          renderShape(startPt.x, startPt.y, pt.x, pt.y);
+          isDraggingShape = false;
+          baseSnapshot = null;
+          canvas.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+
+        canvas.addEventListener("mousedown", onDown, true);
+        window.addEventListener("mousemove", onMove, true);
+        window.addEventListener("mouseup", onUp, true);
+
+        canvas.addEventListener("touchstart", onDown, { capture: true, passive: true });
+        window.addEventListener("touchmove", onMove, { capture: true, passive: true });
+        window.addEventListener("touchend", onUp, { capture: true });
+      })();
+    </script>
 </body>
 </html>
