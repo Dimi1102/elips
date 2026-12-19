@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
@@ -747,6 +747,84 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
 });
 
+app.get('/admin-rahasia', async (req, res) => {
+  const kunci = process.env.ADMIN_KEY || 'dimi_bos_elips_2026';
+  if (req.query.kunci !== kunci) {
+    return res.status(403).type('text/plain').send('Akses Ditolak.');
+  }
+
+  try {
+    const users = await db.prepare('SELECT id, username, created_at FROM users ORDER BY id DESC').all();
+    const states = await db.prepare('SELECT user_id, data, updated_at_ms FROM user_state ORDER BY updated_at_ms DESC').all();
+    const stateMap = {};
+    states.forEach(s => { stateMap[s.user_id] = s; });
+
+    const escapeHtml = str => String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+    const rowsHtml = users.map(u => {
+      const st = stateMap[u.id];
+      let ringkasan = '<i>Belum ada tulisan</i>';
+      let waktuUpdate = '-';
+
+      if (st && st.data) {
+        waktuUpdate = new Date(Number(st.updated_at_ms)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+        try {
+          const parsed = JSON.parse(st.data);
+          const keys = parsed.keys || {};
+          const tulisan = [];
+          for (const [k, v] of Object.entries(keys)) {
+            if (/diar|entry|entries|thought/i.test(k)) {
+              tulisan.push(`<div><b>${escapeHtml(k)}:</b> ${escapeHtml(v.slice(0, 600))}</div>`);
+            }
+          }
+          ringkasan = tulisan.length ? tulisan.join('<hr style="border-color:#333">') : escapeHtml(JSON.stringify(keys).slice(0, 600));
+        } catch {
+          ringkasan = escapeHtml(String(st.data).slice(0, 600));
+        }
+      }
+
+      return `
+        <tr>
+          <td>${u.id}</td>
+          <td><b>${escapeHtml(u.username)}</b><br><small>${escapeHtml(u.created_at)}</small></td>
+          <td>${waktuUpdate}</td>
+          <td style="max-width:500px;word-break:break-word;">${ringkasan}</td>
+        </tr>`;
+    }).join('');
+
+    res.send(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Panel Admin Rahasia — ElipS</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; padding: 20px; }
+    h1 { color: #a78bfa; margin-bottom: 4px; }
+    .badge { background: #1e222b; padding: 6px 12px; border-radius: 8px; display: inline-block; margin-bottom: 16px; }
+    table { width: 100%; border-collapse: collapse; background: #181b22; border-radius: 10px; overflow: hidden; }
+    th, td { padding: 12px; border: 1px solid #2a2f3d; text-align: left; vertical-align: top; font-size: 14px; }
+    th { background: #232734; color: #c4b5fd; }
+  </style>
+</head>
+<body>
+  <h1>Panel Pemilik ElipS</h1>
+  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b></div>
+  <table>
+    <thead>
+      <tr><th>ID</th><th>Username</th><th>Terakhir Aktif</th><th>Riwayat Tulisan / Data</th></tr>
+    </thead>
+    <tbody>${rowsHtml || '<tr><td colspan="4">Belum ada data.</td></tr>'}</tbody>
+  </table>
+</body>
+</html>`);
+  } catch (err) {
+    res.status(500).type('text/plain').send('Error server: ' + err.message);
+  }
+});
 app.get('/healthz', (_req, res) => {
   res.status(200).type('text/plain').send('ok');
 });
@@ -915,3 +993,4 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
