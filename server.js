@@ -747,10 +747,34 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
 });
 
-app.get('/admin-rahasia', async (req, res) => {
-  const kunci = process.env.ADMIN_KEY || 'dimi_bos_elips_2026';
-  if (req.query.kunci !== kunci) {
-    return res.status(403).type('text/plain').send('Akses Ditolak.');
+app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, res) => {
+  const passwordBos = process.env.ADMIN_KEY || 'dimi_bos_elips_2026';
+  const inputPass = (req.body && req.body.pass) || req.query.kunci || '';
+
+  if (inputPass !== passwordBos) {
+    return res.status(req.method === 'POST' ? 403 : 200).send(`<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Login Pemilik — ElipS</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+    form { background: #181b22; padding: 28px; border-radius: 12px; border: 1px solid #2a2f3d; width: 300px; text-align: center; }
+    h2 { color: #a78bfa; margin-top: 0; }
+    input { width: 100%; padding: 10px; margin: 12px 0; border-radius: 8px; border: 1px solid #333; background: #0f1115; color: #fff; box-sizing: border-box; }
+    button { width: 100%; padding: 10px; border: none; border-radius: 8px; background: #7c3aed; color: #fff; font-weight: bold; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <form method="POST" action="/admin-rahasia">
+    <h2>Panel Bos ElipS</h2>
+    <input type="password" name="pass" placeholder="Masukkan Password Bos..." required autofocus />
+    <button type="submit">Masuk</button>
+    ${req.method === 'POST' ? '<p style="color:#f87171;font-size:13px;">Password salah!</p>' : ''}
+  </form>
+</body>
+</html>`);
   }
 
   try {
@@ -800,7 +824,7 @@ app.get('/admin-rahasia', async (req, res) => {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Panel Admin Rahasia — ElipS</title>
+  <title>Panel Pemilik ElipS</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; padding: 20px; }
     h1 { color: #a78bfa; margin-bottom: 4px; }
@@ -993,4 +1017,5 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
