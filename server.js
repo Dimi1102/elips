@@ -747,83 +747,111 @@ app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
 });
 
-app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, res) => {
-  const passwordBos = process.env.ADMIN_KEY || 'dimi_bos_elips_2026';
-  const inputPass = (req.body && req.body.pass) || req.query.kunci || '';
+const nodemailer = require('nodemailer');
+let adminOtpStore = { code: '', exp: 0 };
 
-  if (inputPass !== passwordBos) {
-    return res.status(req.method === 'POST' ? 403 : 200).send(`<!DOCTYPE html>
+app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, res) => {
+  const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+  const step = (req.body && req.body.step) || '';
+  const emailInput = String((req.body && req.body.email) || '').toLowerCase().trim();
+  const otpInput = String((req.body && req.body.otp) || '').trim();
+  let msg = '';
+  let showOtpForm = false;
+
+  if (step === 'send') {
+    if (!adminEmail || emailInput !== adminEmail) {
+      msg = 'Email bukan milik Bos ElipS!';
+    } else {
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      adminOtpStore = { code, exp: Date.now() + 5 * 60 * 1000 };
+      try {
+        const transporter = nodemailer.createTransport({
+          service: 'gmail',
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+        });
+        await transporter.sendMail({
+          from: `"ElipS Security" <${process.env.SMTP_USER}>`,
+          to: adminEmail,
+          subject: 'Kode Masuk Panel Bos ElipS: ' + code,
+          text: `Kode OTP Panel Bos ElipS kamu adalah: ${code} (berlaku 5 menit).`
+        });
+        showOtpForm = true;
+        msg = 'Kode 6 digit sudah dikirim ke Gmail kamu!';
+      } catch (e) {
+        msg = 'Gagal kirim email: ' + e.message;
+      }
+    }
+  }
+
+  const verified = (step === 'verify' && adminOtpStore.code && otpInput === adminOtpStore.code && Date.now() < adminOtpStore.exp);
+  if (step === 'verify' && !verified) {
+    showOtpForm = true;
+    msg = 'Kode OTP salah atau sudah kedaluwarsa!';
+  }
+
+  if (!verified) {
+    return res.send(`<!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Login Pemilik — ElipS</title>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Login Bos ElipS</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-    form { background: #181b22; padding: 28px; border-radius: 12px; border: 1px solid #2a2f3d; width: 300px; text-align: center; }
+    form { background: #181b22; padding: 28px; border-radius: 12px; border: 1px solid #2a2f3d; width: 310px; text-align: center; }
     h2 { color: #a78bfa; margin-top: 0; }
-    input { width: 100%; padding: 10px; margin: 12px 0; border-radius: 8px; border: 1px solid #333; background: #0f1115; color: #fff; box-sizing: border-box; }
+    input { width: 100%; padding: 10px; margin: 10px 0; border-radius: 8px; border: 1px solid #333; background: #0f1115; color: #fff; box-sizing: border-box; }
     button { width: 100%; padding: 10px; border: none; border-radius: 8px; background: #7c3aed; color: #fff; font-weight: bold; cursor: pointer; }
   </style>
 </head>
 <body>
   <form method="POST" action="/admin-rahasia">
     <h2>Panel Bos ElipS</h2>
-    <input type="password" name="pass" placeholder="Masukkan Password Bos..." required autofocus />
-    <button type="submit">Masuk</button>
-    ${req.method === 'POST' ? '<p style="color:#f87171;font-size:13px;">Password salah!</p>' : ''}
+    ${!showOtpForm ? `
+      <input type="hidden" name="step" value="send" />
+      <input type="email" name="email" placeholder="Masukkan Gmail Bos..." required autofocus />
+      <button type="submit">Kirim Kode OTP ke Gmail</button>
+    ` : `
+      <input type="hidden" name="step" value="verify" />
+      <input type="text" name="otp" placeholder="Masukkan 6 digit kode..." maxlength="6" required autofocus />
+      <button type="submit">Verifikasi & Masuk</button>
+    `}
+    ${msg ? `<p style="color:#c4b5fd;font-size:13px;margin-top:12px;">${msg}</p>` : ''}
   </form>
 </body>
 </html>`);
   }
 
+  adminOtpStore = { code: '', exp: 0 };
   try {
     const users = await db.prepare('SELECT id, username, created_at FROM users ORDER BY id DESC').all();
     const states = await db.prepare('SELECT user_id, data, updated_at_ms FROM user_state ORDER BY updated_at_ms DESC').all();
     const stateMap = {};
     states.forEach(s => { stateMap[s.user_id] = s; });
 
-    const escapeHtml = str => String(str ?? '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
+    const escapeHtml = str => String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const rowsHtml = users.map(u => {
       const st = stateMap[u.id];
       let ringkasan = '<i>Belum ada tulisan</i>';
       let waktuUpdate = '-';
-
       if (st && st.data) {
         waktuUpdate = new Date(Number(st.updated_at_ms)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
         try {
-          const parsed = JSON.parse(st.data);
-          const keys = parsed.keys || {};
-          const tulisan = [];
-          for (const [k, v] of Object.entries(keys)) {
-            if (/diar|entry|entries|thought/i.test(k)) {
-              tulisan.push(`<div><b>${escapeHtml(k)}:</b> ${escapeHtml(v.slice(0, 600))}</div>`);
-            }
-          }
+          const keys = JSON.parse(st.data).keys || {};
+          const tulisan = Object.entries(keys)
+            .filter(([k]) => /diar|entry|entries|thought/i.test(k))
+            .map(([k, v]) => `<div><b>${escapeHtml(k)}:</b> ${escapeHtml(String(v).slice(0, 600))}</div>`);
           ringkasan = tulisan.length ? tulisan.join('<hr style="border-color:#333">') : escapeHtml(JSON.stringify(keys).slice(0, 600));
         } catch {
           ringkasan = escapeHtml(String(st.data).slice(0, 600));
         }
       }
-
-      return `
-        <tr>
-          <td>${u.id}</td>
-          <td><b>${escapeHtml(u.username)}</b><br><small>${escapeHtml(u.created_at)}</small></td>
-          <td>${waktuUpdate}</td>
-          <td style="max-width:500px;word-break:break-word;">${ringkasan}</td>
-        </tr>`;
+      return `<tr><td>${u.id}</td><td><b>${escapeHtml(u.username)}</b><br><small>${escapeHtml(u.created_at)}</small></td><td>${waktuUpdate}</td><td style="max-width:500px;word-break:break-word;">${ringkasan}</td></tr>`;
     }).join('');
 
     res.send(`<!DOCTYPE html>
 <html lang="id">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Panel Pemilik ElipS</title>
   <style>
     body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; padding: 20px; }
@@ -836,11 +864,9 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
 </head>
 <body>
   <h1>Panel Pemilik ElipS</h1>
-  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b></div>
+  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b> | Pemilik: <b>${escapeHtml(adminEmail)}</b></div>
   <table>
-    <thead>
-      <tr><th>ID</th><th>Username</th><th>Terakhir Aktif</th><th>Riwayat Tulisan / Data</th></tr>
-    </thead>
+    <thead><tr><th>ID</th><th>Username</th><th>Terakhir Aktif</th><th>Riwayat Tulisan / Data</th></tr></thead>
     <tbody>${rowsHtml || '<tr><td colspan="4">Belum ada data.</td></tr>'}</tbody>
   </table>
 </body>
@@ -1017,5 +1043,6 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
 
