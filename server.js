@@ -845,31 +845,40 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
   try {
     const users = await db.prepare('SELECT id, username, created_at FROM users ORDER BY id DESC').all();
     const states = await db.prepare('SELECT user_id, data, updated_at_ms FROM user_state ORDER BY updated_at_ms DESC').all();
+    let entries = [];
+    try {
+      entries = await db.prepare('SELECT id, user_id, title, content, created_at FROM entries ORDER BY id DESC').all();
+    } catch {}
+
     const stateMap = {};
     states.forEach(s => { stateMap[s.user_id] = s; });
+
+    const entryMap = {};
+    entries.forEach(e => {
+      if (!entryMap[e.user_id]) entryMap[e.user_id] = [];
+      entryMap[e.user_id].push(e);
+    });
 
     const escapeHtml = str => String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     let totalSemuaCerita = 0;
 
     const rowsHtml = users.map(u => {
       const st = stateMap[u.id];
-      let jumlahCeritaAkun = 0;
-      let daftarJudul = [];
-      let waktuUpdate = '-';
+      const userEntries = entryMap[u.id] || [];
+      let jumlahCeritaAkun = userEntries.length;
+      let daftarJudul = userEntries.slice(0, 5).map(e => escapeHtml(String(e.title || e.content || 'Tanpa judul').slice(0, 80)));
+      let waktuUpdate = userEntries[0] ? escapeHtml(String(userEntries[0].created_at || '-')) : '-';
 
       if (st && st.data) {
         waktuUpdate = new Date(Number(st.updated_at_ms)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
         try {
           const keys = JSON.parse(st.data).keys || {};
           for (const [k, v] of Object.entries(keys)) {
-            if (/diar/i.test(k)) {
+            if (/diar|entry|entries|journal|catatan|story|stories/i.test(k)) {
               const arr = typeof v === 'string' ? JSON.parse(v) : v;
-              if (Array.isArray(arr)) {
-                jumlahCeritaAkun += arr.length;
-                arr.slice(0, 5).forEach(item => {
-                  const judul = item.title || item.judul || item.date || 'Tanpa judul';
-                  daftarJudul.push(escapeHtml(String(judul).slice(0, 80)));
-                });
+              if (Array.isArray(arr) && arr.length > jumlahCeritaAkun) {
+                jumlahCeritaAkun = arr.length;
+                daftarJudul = arr.slice(0, 5).map(item => escapeHtml(String(item.title || item.judul || item.text || item.content || item.date || 'Cerita').slice(0, 80)));
               }
             }
           }
@@ -1092,6 +1101,7 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
 
 
