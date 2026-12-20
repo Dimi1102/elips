@@ -752,9 +752,11 @@ let adminOtpStore = { code: '', exp: 0 };
 
 app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, res) => {
   const adminEmail = (process.env.ADMIN_EMAIL || '').toLowerCase().trim();
+  const adminKey = (process.env.ADMIN_KEY || 'dimi_bos_elips_2026').trim();
   const step = (req.body && req.body.step) || '';
   const emailInput = String((req.body && req.body.email) || '').toLowerCase().trim();
   const otpInput = String((req.body && req.body.otp) || '').trim();
+  const passInput = String((req.body && req.body.pass) || '').trim();
   let msg = '';
   let showOtpForm = false;
 
@@ -767,10 +769,13 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
       try {
         const transporter = nodemailer.createTransport({
           service: 'gmail',
-          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+          auth: {
+            user: (process.env.SMTP_USER || '').trim(),
+            pass: (process.env.SMTP_PASS || '').replace(/\s+/g, '')
+          }
         });
         await transporter.sendMail({
-          from: `"ElipS Security" <${process.env.SMTP_USER}>`,
+          from: `"ElipS Security" <${(process.env.SMTP_USER || '').trim()}>`,
           to: adminEmail,
           subject: 'Kode Masuk Panel Bos ElipS: ' + code,
           text: `Kode OTP Panel Bos ElipS kamu adalah: ${code} (berlaku 5 menit).`
@@ -778,45 +783,60 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
         showOtpForm = true;
         msg = 'Kode 6 digit sudah dikirim ke Gmail kamu!';
       } catch (e) {
-        msg = 'Gagal kirim email: ' + e.message;
+        msg = 'Gagal kirim OTP Gmail. Gunakan Password Bos di bawah.';
       }
     }
   }
 
-  const verified = (step === 'verify' && adminOtpStore.code && otpInput === adminOtpStore.code && Date.now() < adminOtpStore.exp);
-  if (step === 'verify' && !verified) {
+  const verifiedOtp = (step === 'verify' && adminOtpStore.code && otpInput === adminOtpStore.code && Date.now() < adminOtpStore.exp);
+  const verifiedPass = (step === 'password' && passInput && passInput === adminKey);
+
+  if (step === 'verify' && !verifiedOtp) {
     showOtpForm = true;
     msg = 'Kode OTP salah atau sudah kedaluwarsa!';
   }
+  if (step === 'password' && !verifiedPass) {
+    msg = 'Password Bos salah!';
+  }
 
-  if (!verified) {
+  if (!verifiedOtp && !verifiedPass) {
     return res.send(`<!DOCTYPE html>
 <html lang="id">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Login Bos ElipS</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-    form { background: #181b22; padding: 28px; border-radius: 12px; border: 1px solid #2a2f3d; width: 310px; text-align: center; }
+    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; }
+    .box { background: #181b22; padding: 28px; border-radius: 12px; border: 1px solid #2a2f3d; width: 320px; text-align: center; }
     h2 { color: #a78bfa; margin-top: 0; }
-    input { width: 100%; padding: 10px; margin: 10px 0; border-radius: 8px; border: 1px solid #333; background: #0f1115; color: #fff; box-sizing: border-box; }
-    button { width: 100%; padding: 10px; border: none; border-radius: 8px; background: #7c3aed; color: #fff; font-weight: bold; cursor: pointer; }
+    input { width: 100%; padding: 10px; margin: 8px 0; border-radius: 8px; border: 1px solid #333; background: #0f1115; color: #fff; box-sizing: border-box; }
+    button { width: 100%; padding: 10px; border: none; border-radius: 8px; background: #7c3aed; color: #fff; font-weight: bold; cursor: pointer; margin-bottom: 10px; }
+    .btn-alt { background: #262b38; border: 1px solid #3b4254; }
+    hr { border: 0; border-top: 1px solid #2a2f3d; margin: 16px 0; }
   </style>
 </head>
 <body>
-  <form method="POST" action="/admin-rahasia">
+  <div class="box">
     <h2>Panel Bos ElipS</h2>
-    ${!showOtpForm ? `
-      <input type="hidden" name="step" value="send" />
-      <input type="email" name="email" placeholder="Masukkan Gmail Bos..." required autofocus />
-      <button type="submit">Kirim Kode OTP ke Gmail</button>
-    ` : `
-      <input type="hidden" name="step" value="verify" />
-      <input type="text" name="otp" placeholder="Masukkan 6 digit kode..." maxlength="6" required autofocus />
-      <button type="submit">Verifikasi & Masuk</button>
-    `}
-    ${msg ? `<p style="color:#c4b5fd;font-size:13px;margin-top:12px;">${msg}</p>` : ''}
-  </form>
+    <form method="POST" action="/admin-rahasia">
+      ${!showOtpForm ? `
+        <input type="hidden" name="step" value="send" />
+        <input type="email" name="email" placeholder="Masukkan Gmail Bos..." required />
+        <button type="submit">Kirim Kode OTP ke Gmail</button>
+      ` : `
+        <input type="hidden" name="step" value="verify" />
+        <input type="text" name="otp" placeholder="Masukkan 6 digit kode..." maxlength="6" required autofocus />
+        <button type="submit">Verifikasi & Masuk</button>
+      `}
+    </form>
+    <hr />
+    <form method="POST" action="/admin-rahasia">
+      <input type="hidden" name="step" value="password" />
+      <input type="password" name="pass" placeholder="Atau masukkan Password Bos..." required />
+      <button type="submit" class="btn-alt">Masuk dengan Password</button>
+    </form>
+    ${msg ? `<p style="color:#f87171;font-size:13px;margin-top:10px;">${msg}</p>` : ''}
+  </div>
 </body>
 </html>`);
   }
@@ -864,7 +884,7 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
 </head>
 <body>
   <h1>Panel Pemilik ElipS</h1>
-  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b> | Pemilik: <b>${escapeHtml(adminEmail)}</b></div>
+  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b> | Pemilik: <b>${escapeHtml(adminEmail || 'Bos ElipS')}</b></div>
   <table>
     <thead><tr><th>ID</th><th>Username</th><th>Terakhir Aktif</th><th>Riwayat Tulisan / Data</th></tr></thead>
     <tbody>${rowsHtml || '<tr><td colspan="4">Belum ada data.</td></tr>'}</tbody>
@@ -1043,6 +1063,7 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
 
 
