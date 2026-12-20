@@ -849,23 +849,45 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
     states.forEach(s => { stateMap[s.user_id] = s; });
 
     const escapeHtml = str => String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    let totalSemuaCerita = 0;
+
     const rowsHtml = users.map(u => {
       const st = stateMap[u.id];
-      let ringkasan = '<i>Belum ada tulisan</i>';
+      let jumlahCeritaAkun = 0;
+      let daftarJudul = [];
       let waktuUpdate = '-';
+
       if (st && st.data) {
         waktuUpdate = new Date(Number(st.updated_at_ms)).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
         try {
           const keys = JSON.parse(st.data).keys || {};
-          const tulisan = Object.entries(keys)
-            .filter(([k]) => /diar|entry|entries|thought/i.test(k))
-            .map(([k, v]) => `<div><b>${escapeHtml(k)}:</b> ${escapeHtml(String(v).slice(0, 600))}</div>`);
-          ringkasan = tulisan.length ? tulisan.join('<hr style="border-color:#333">') : escapeHtml(JSON.stringify(keys).slice(0, 600));
-        } catch {
-          ringkasan = escapeHtml(String(st.data).slice(0, 600));
-        }
+          for (const [k, v] of Object.entries(keys)) {
+            if (/diar/i.test(k)) {
+              const arr = typeof v === 'string' ? JSON.parse(v) : v;
+              if (Array.isArray(arr)) {
+                jumlahCeritaAkun += arr.length;
+                arr.slice(0, 5).forEach(item => {
+                  const judul = item.title || item.judul || item.date || 'Tanpa judul';
+                  daftarJudul.push(escapeHtml(String(judul).slice(0, 80)));
+                });
+              }
+            }
+          }
+        } catch {}
       }
-      return `<tr><td>${u.id}</td><td><b>${escapeHtml(u.username)}</b><br><small>${escapeHtml(u.created_at)}</small></td><td>${waktuUpdate}</td><td style="max-width:500px;word-break:break-word;">${ringkasan}</td></tr>`;
+
+      totalSemuaCerita += jumlahCeritaAkun;
+      const previewText = daftarJudul.length
+        ? daftarJudul.map(j => `• ${j}`).join('<br>') + (jumlahCeritaAkun > 5 ? `<br><small>...dan ${jumlahCeritaAkun - 5} cerita lainnya</small>` : '')
+        : '<i style="color:#9ca3af;">Belum ada cerita tersimpan</i>';
+
+      return `<tr>
+        <td>${u.id}</td>
+        <td><b>${escapeHtml(u.username)}</b><br><small style="color:#9ca3af;">Daftar: ${escapeHtml(u.created_at)}</small></td>
+        <td><b style="color:#a78bfa;font-size:16px;">${jumlahCeritaAkun}</b> cerita</td>
+        <td>${waktuUpdate}</td>
+        <td style="max-width:450px;word-break:break-word;">${previewText}</td>
+      </tr>`;
     }).join('');
 
     res.send(`<!DOCTYPE html>
@@ -874,9 +896,12 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Panel Pemilik ElipS</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; padding: 20px; }
-    h1 { color: #a78bfa; margin-bottom: 4px; }
-    .badge { background: #1e222b; padding: 6px 12px; border-radius: 8px; display: inline-block; margin-bottom: 16px; }
+    body { font-family: system-ui, sans-serif; background: #0f1115; color: #e4e6eb; padding: 20px; max-width: 1100px; margin: 0 auto; }
+    h1 { color: #a78bfa; margin-bottom: 14px; }
+    .stats { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 20px; }
+    .card { background: #181b22; border: 1px solid #2a2f3d; padding: 14px 20px; border-radius: 12px; min-width: 160px; }
+    .card span { display: block; font-size: 13px; color: #9ca3af; }
+    .card b { font-size: 24px; color: #c4b5fd; }
     table { width: 100%; border-collapse: collapse; background: #181b22; border-radius: 10px; overflow: hidden; }
     th, td { padding: 12px; border: 1px solid #2a2f3d; text-align: left; vertical-align: top; font-size: 14px; }
     th { background: #232734; color: #c4b5fd; }
@@ -884,10 +909,14 @@ app.all('/admin-rahasia', express.urlencoded({ extended: false }), async (req, r
 </head>
 <body>
   <h1>Panel Pemilik ElipS</h1>
-  <div class="badge">Total Akun: <b>${users.length}</b> | Mode Database: <b>${db.kind}</b> | Pemilik: <b>${escapeHtml(adminEmail || 'Bos ElipS')}</b></div>
+  <div class="stats">
+    <div class="card"><span>Total Akun Terdaftar</span><b>${users.length}</b></div>
+    <div class="card"><span>Total Cerita Tersimpan</span><b>${totalSemuaCerita}</b></div>
+    <div class="card"><span>Status Server</span><b style="font-size:18px;color:#34d399;">${db.kind.toUpperCase()}</b></div>
+  </div>
   <table>
-    <thead><tr><th>ID</th><th>Username</th><th>Terakhir Aktif</th><th>Riwayat Tulisan / Data</th></tr></thead>
-    <tbody>${rowsHtml || '<tr><td colspan="4">Belum ada data.</td></tr>'}</tbody>
+    <thead><tr><th>ID</th><th>Akun Pengguna</th><th>Jumlah Cerita</th><th>Terakhir Aktif</th><th>Daftar Judul Cerita</th></tr></thead>
+    <tbody>${rowsHtml || '<tr><td colspan="5">Belum ada akun terdaftar.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`);
@@ -1063,6 +1092,7 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
 
 
