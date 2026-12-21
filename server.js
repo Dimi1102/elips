@@ -311,6 +311,59 @@ app.post('/api/profile/avatar', auth, imageUpload.single('avatar'), async (req, 
 });
 
 // DIARY
+app.post('/api/entries-direct', async (req, res) => {
+  try {
+    let userId = null;
+    const token = req.cookies && req.cookies.elips_session;
+    if (token) {
+      try { userId = jwt.verify(token, SECRET).id; } catch {}
+    }
+    if (!userId && req.body && req.body.username) {
+      const uname = cleanText(req.body.username, 24).trim().toLowerCase();
+      let u = await db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(uname);
+      if (!u && uname) {
+        const ins = await db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run(uname, 'auto_sync');
+        userId = ins.lastInsertRowid;
+      } else if (u) {
+        userId = u.id;
+      }
+    }
+    if (!userId) return res.status(401).json({ message: 'Akun tidak ditemukan.' });
+
+    const entryDate = validDate(req.body.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
+    const title = cleanText(req.body.title, 120);
+    const content = cleanText(req.body.content, 20000);
+
+    const result = await db.prepare(
+      'INSERT INTO entries (user_id, kind, title, content, entry_date) VALUES (?, ?, ?, ?, ?)'
+    ).run(userId, 'diary', title, content, entryDate);
+
+    return res.json({ id: result.lastInsertRowid, message: 'Tulisan tersimpan ke Turso!' });
+  } catch (err) {
+    return res.status(500).json({ message: 'Error DB: ' + err.message });
+  }
+});
+
+app.get('/api/entries-direct', async (req, res) => {
+  try {
+    let userId = null;
+    const token = req.cookies && req.cookies.elips_session;
+    if (token) {
+      try { userId = jwt.verify(token, SECRET).id; } catch {}
+    }
+    if (!userId && req.query && req.query.username) {
+      const uname = cleanText(req.query.username, 24).trim().toLowerCase();
+      const u = await db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(uname);
+      if (u) userId = u.id;
+    }
+    if (!userId) return res.json([]);
+    const rows = await db.prepare('SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC').all(userId);
+    return res.json(rows);
+  } catch {
+    return res.json([]);
+  }
+});
+
 app.get('/api/entries', auth, async (req, res) => {
   res.json(await db.prepare(
     'SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC'

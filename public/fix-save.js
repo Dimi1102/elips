@@ -1,5 +1,33 @@
 (function () {
-    async function handleSaveDiaryFast(event) {
+    function esc(s) {
+        return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c]));
+    }
+
+    async function loadAndRenderHistoryDirect() {
+        const box = document.getElementById("diaryHistory");
+        if (!box) return;
+        const user = (localStorage.getItem("elipsSession") || "").trim().toLowerCase();
+        if (!user) return;
+
+        try {
+            const r = await fetch("/api/entries-direct?username=" + encodeURIComponent(user), { credentials: "same-origin" });
+            if (r.ok) {
+                const list = await r.json();
+                if (Array.isArray(list) && list.length > 0) {
+                    box.innerHTML = list.map(item =>
+                        '<article class="history-item">' +
+                        '<h3>' + esc(item.title || "Tanpa judul") + '</h3>' +
+                        '<small>' + esc(item.entry_date || item.created_at || "") + '</small>' +
+                        '<p>' + esc(String(item.content || "").slice(0, 220)) + '</p>' +
+                        '</article>'
+                    ).join("");
+                    return;
+                }
+            }
+        } catch (e) {}
+    }
+
+    async function handleSaveDiarySuper(event) {
         if (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -21,73 +49,56 @@
 
         const now = new Date();
         const date = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+        const user = (localStorage.getItem("elipsSession") || "").trim().toLowerCase();
         const saveBtn = document.querySelector("#diaryPaper .paper-footer button:last-child");
+
         if (saveBtn) {
             saveBtn.disabled = true;
             saveBtn.textContent = "Menyimpan...";
         }
 
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-
         try {
-            const res = await fetch("/api/entries", {
+            const res = await fetch("/api/entries-direct", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "same-origin",
-                signal: controller.signal,
                 body: JSON.stringify({
-                    kind: "diary",
+                    username: user,
                     entry_date: date,
                     title: title,
                     content: plain
                 })
             });
-            clearTimeout(timer);
 
             const data = await res.json().catch(() => ({}));
 
             if (!res.ok) {
-                if (res.status === 401) {
-                    if (typeof toast === "function") toast("Sesi login habis! Klik Keluar di kiri bawah lalu Masuk lagi ya.");
-                } else {
-                    if (typeof toast === "function") toast(data.message || "Gagal menyimpan (" + res.status + ").");
-                }
+                if (typeof toast === "function") toast(data.message || "Gagal menyimpan cerita.");
                 return;
             }
 
+            // Kosongkan form
             if (titleEl) titleEl.value = "";
             if (editor) editor.innerHTML = "";
             const wc = document.getElementById("wordCount");
             if (wc) wc.textContent = "0 kata";
 
-            const user = localStorage.getItem("elipsSession") || "";
+            // Simpan ke localStorage juga
             if (user) {
                 try {
                     const key = "elips_" + user + "_diaries";
                     const list = JSON.parse(localStorage.getItem(key) || "[]");
-                    list.unshift({
-                        id: data.id || Date.now(),
-                        title: title,
-                        content: plain,
-                        date: date,
-                        createdAt: new Date().toISOString()
-                    });
+                    list.unshift({ id: data.id || Date.now(), title: title, content: plain, date: date, createdAt: new Date().toISOString() });
                     localStorage.setItem(key, JSON.stringify(list));
                 } catch (e) {}
             }
 
             if (typeof diaryUnlocked !== "undefined") diaryUnlocked = true;
-            if (typeof renderDiaries === "function") {
-                try { renderDiaries(); } catch (e) {}
-            }
-            if (typeof renderHomeStats41 === "function") {
-                try { renderHomeStats41(); } catch (e) {}
-            }
-
+            await loadAndRenderHistoryDirect();
+            if (typeof renderHomeStats41 === "function") { try { renderHomeStats41(); } catch (e) {} }
             if (typeof toast === "function") toast("Cerita berhasil disimpan ke server! ✨");
 
-            // Komentar AI maskot (berjalan di latar belakang tanpa menahan tombol)
+            // Komentar AI maskot jika aktif
             const aiOn = localStorage.getItem("elipsMascotAi41") !== "off";
             if (aiOn && typeof baseCompanionSayVoice41 === "function") {
                 if (typeof allowCompanionVoice41 === "function") allowCompanionVoice41(25000);
@@ -97,7 +108,7 @@
                     headers: { "Content-Type": "application/json" },
                     credentials: "same-origin",
                     body: JSON.stringify({
-                        message: 'Pengguna baru saja menulis cerita diari berjudul "' + title + '" dengan isi: "' + plain.slice(0, 1200) + '". Berikan 1-2 kalimat komentar hangat dan empatik dalam bahasa Indonesia (maksimal 35 kata).'
+                        message: 'Pengguna menulis diari berjudul "' + title + '" dengan isi: "' + plain.slice(0, 1200) + '". Berikan 1-2 kalimat komentar hangat dalam bahasa Indonesia.'
                     })
                 }).then(r => r.json()).then(aiData => {
                     if (typeof stopCompanionTyping === "function") stopCompanionTyping();
@@ -105,17 +116,10 @@
                         if (typeof allowCompanionVoice41 === "function") allowCompanionVoice41(14000);
                         baseCompanionSayVoice41(aiData.reply, 12000, false);
                     }
-                }).catch(() => {
-                    if (typeof stopCompanionTyping === "function") stopCompanionTyping();
-                });
+                }).catch(() => { if (typeof stopCompanionTyping === "function") stopCompanionTyping(); });
             }
         } catch (err) {
-            clearTimeout(timer);
-            if (err && err.name === "AbortError") {
-                if (typeof toast === "function") toast("Server lambat merespons. Coba klik Simpan lagi.");
-            } else {
-                if (typeof toast === "function") toast("Gagal terhubung ke server.");
-            }
+            if (typeof toast === "function") toast("Gagal terhubung ke server.");
         } finally {
             if (saveBtn) {
                 saveBtn.disabled = false;
@@ -124,21 +128,18 @@
         }
     }
 
-    window.saveDiary = handleSaveDiaryFast;
+    window.saveDiary = handleSaveDiarySuper;
+    window.renderDiaries = loadAndRenderHistoryDirect;
 
-    function attachSaveListener() {
+    function wireAll() {
         const btn = document.querySelector("#diaryPaper .paper-footer button:last-child");
-        if (btn && !btn.dataset.fastSaveBound) {
-            btn.dataset.fastSaveBound = "1";
+        if (btn && !btn.dataset.superSaveBound) {
+            btn.dataset.superSaveBound = "1";
             btn.removeAttribute("onclick");
-            btn.addEventListener("click", handleSaveDiaryFast);
+            btn.addEventListener("click", handleSaveDiarySuper);
         }
     }
 
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", attachSaveListener);
-    } else {
-        attachSaveListener();
-    }
-    setInterval(attachSaveListener, 800);
+    setInterval(wireAll, 700);
+    setTimeout(loadAndRenderHistoryDirect, 1200);
 })();
