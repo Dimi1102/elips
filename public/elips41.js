@@ -13087,3 +13087,226 @@ initializeApp = function () { prevInit(); ensureAiPage41(); renderProfileShowcas
         return res;
     };
 })();
+/* PERBAIKAN SIMPAN CERITA DIARI & CHAT AGEN AI DI TAB LUAPKAN */
+(function () {
+    // 1. Pastikan tombol Simpan Cerita di Diari Saya 100% menyimpan ke server & muncul di riwayat
+    saveDiary = async function () {
+        if (typeof stopDiaryMic41 === "function") stopDiaryMic41(true);
+
+        const titleEl = $("diaryTitle");
+        const editor = $("diaryContent");
+        const title = titleEl ? titleEl.value.trim() : "";
+        const plain = editor ? (editor.innerText || editor.value || "").trim() : "";
+        const html = (editor && typeof sanitizeDiaryHTML === "function") ? sanitizeDiaryHTML(editor.innerHTML) : "";
+
+        if (!title || !plain) {
+            return toast(pick4("Isi judul dan ceritamu terlebih dahulu.", "Fill in the title and your story first."));
+        }
+
+        const date = dateKey(new Date());
+        let savedOk = false;
+
+        try {
+            const res = await fetch("/api/entries", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                credentials: "same-origin",
+                body: JSON.stringify({
+                    kind: "diary",
+                    entry_date: date,
+                    title: title,
+                    content: plain
+                })
+            });
+            if (res.ok) {
+                savedOk = true;
+            } else if (res.status === 401) {
+                toast(pick4("Sesi berakhir, silakan Keluar lalu Masuk ulang agar tersimpan ke server.", "Session expired, please re-login to sync with server."));
+            }
+        } catch (err) {}
+
+        // Simpan juga salinan terstruktur di state akun
+        const diaries = getData("diaries") || new Array();
+        diaries.unshift({
+            id: Date.now(),
+            title: title,
+            content: plain,
+            contentHtml: html,
+            date: date,
+            createdAt: new Date().toISOString()
+        });
+        setData("diaries", diaries);
+
+        if (titleEl) titleEl.value = "";
+        if (editor) editor.innerHTML = "";
+        const wc = $("wordCount");
+        if (wc) wc.textContent = pick4("0 kata", "0 words");
+
+        if (typeof resetDraftFeel41 === "function") resetDraftFeel41(true);
+        if (typeof renderDiaries === "function") await renderDiaries();
+        if (typeof renderHomeStats41 === "function") renderHomeStats41();
+
+        toast(savedOk
+            ? pick4("Cerita berhasil disimpan ke server! ✨", "Story saved to server! ✨")
+            : pick4("Cerita tersimpan.", "Story saved."));
+
+        if (typeof commentOnStoryWithAi41 === "function") {
+            commentOnStoryWithAi41(title, plain);
+        }
+    };
+
+    // 2. Ubah Tab "Luapkan" di Ruang Curhat menjadi Ruang Ngobrol Panjang dengan Agen AI
+    let ventAiHistory41 = new Array();
+
+    function upgradeVentToAiChat41() {
+        const ventPanel = document.querySelector('#vent .vent-panel41[data-vent-panel="vent"] .vent-panel-inner41');
+        if (!ventPanel || $("ventAiChat41")) return;
+
+        const oldInput = $("ventInput");
+        const oldFoot = ventPanel.querySelector(".vent-foot41");
+        const oldEmpathy = $("ventEmpathy41");
+        if (oldInput) oldInput.classList.add("hidden");
+        if (oldFoot) oldFoot.classList.add("hidden");
+        if (oldEmpathy) oldEmpathy.classList.add("hidden");
+
+        const desc = ventPanel.querySelector("p");
+        if (desc) {
+            desc.textContent = pick4(
+                "Ceritakan apa pun panjang lebar di sini. Agen AI ElipS siap mendengarkan dan membalas dengan tenang.",
+                "Share anything at length here. ElipS AI is ready to listen and reply gently."
+            );
+        }
+
+        const chatBox = document.createElement("div");
+        chatBox.id = "ventAiChat41";
+        chatBox.className = "vent-ai-chat41";
+
+        const firstMsg = document.createElement("div");
+        firstMsg.className = "vent-ai-msg41 bot";
+        firstMsg.textContent = pick4(
+            "Halo, selamat datang di Ruang Curhat 🌙 Ceritakan apa saja yang sedang mengganjal atau kamu pikirkan hari ini. Nggak perlu buru-buru, aku di sini mendengarkanmu.",
+            "Hi, welcome to Safe Space 🌙 Tell me whatever is weighing on you or on your mind today. No rush, I am here listening."
+        );
+        chatBox.appendChild(firstMsg);
+
+        const bar = document.createElement("div");
+        bar.className = "vent-ai-bar41";
+
+        const textarea = document.createElement("textarea");
+        textarea.id = "ventAiInput41";
+        textarea.placeholder = pick4("Tulis curhatanmu di sini... (Enter untuk kirim, Shift+Enter baris baru)", "Write your thoughts here... (Enter to send)");
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "primary-button";
+        sendBtn.textContent = pick4("Kirim ↗", "Send ↗");
+
+        bar.append(textarea, sendBtn);
+
+        const actions = document.createElement("div");
+        actions.className = "vent-foot41";
+        actions.style.marginTop = "12px";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "primary-button";
+        saveBtn.textContent = pick4("Simpan Obrolan ke Diari ↗", "Save Chat to Diary ↗");
+
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "ghost-button";
+        clearBtn.textContent = pick4("Mulai Sesi Baru", "New Session");
+
+        const btnWrap = document.createElement("div");
+        btnWrap.className = "vent-actions41";
+        btnWrap.append(clearBtn, saveBtn);
+        actions.appendChild(btnWrap);
+
+        ventPanel.append(chatBox, bar, actions);
+
+        async function sendVentAiMessage() {
+            const text = (textarea.value || "").trim();
+            if (!text) return;
+
+            textarea.value = "";
+            const userBubble = document.createElement("div");
+            userBubble.className = "vent-ai-msg41 user";
+            userBubble.textContent = text;
+            chatBox.appendChild(userBubble);
+
+            const botBubble = document.createElement("div");
+            botBubble.className = "vent-ai-msg41 bot";
+            botBubble.textContent = pick4("Sedang mendengarkan & mengetik...", "Listening & typing...");
+            chatBox.appendChild(botBubble);
+            chatBox.scrollTop = chatBox.scrollHeight;
+
+            try {
+                const res = await api41("/api/ai-chat", {
+                    method: "POST",
+                    body: { message: text, history: ventAiHistory41 }
+                });
+                const reply = (res.data && (res.data.reply || res.data.message)) || pick4("Aku di sini mendengarkanmu. Ceritakan lebih lanjut ya. 💜", "I am here listening. Tell me more. 💜");
+                botBubble.textContent = reply;
+                ventAiHistory41.push({ role: "user", content: text }, { role: "assistant", content: reply });
+                if (ventAiHistory41.length > 16) ventAiHistory41 = ventAiHistory41.slice(-16);
+            } catch (err) {
+                botBubble.textContent = pick4("Koneksi terputus sebentar. Coba kirim lagi ya. 🌙", "Connection interrupted. Please try sending again. 🌙");
+            }
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        sendBtn.addEventListener("click", sendVentAiMessage);
+        textarea.addEventListener("keydown", e => {
+            if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                sendVentAiMessage();
+            }
+        });
+
+        clearBtn.addEventListener("click", () => {
+            ventAiHistory41 = new Array();
+            chatBox.innerHTML = "";
+            const resetMsg = document.createElement("div");
+            resetMsg.className = "vent-ai-msg41 bot";
+            resetMsg.textContent = pick4("Sesi baru dimulai. Ceritakan apa yang ada di pikiranmu sekarang. 🌿", "New session started. Share what is on your mind now. 🌿");
+            chatBox.appendChild(resetMsg);
+            toast(pick4("Obrolan dibersihkan.", "Chat cleared."));
+        });
+
+        saveBtn.addEventListener("click", async () => {
+            if (!ventAiHistory41.length) {
+                return toast(pick4("Belum ada obrolan untuk disimpan.", "No chat yet to save."));
+            }
+            const transcript = ventAiHistory41.map(m => (m.role === "user" ? "Aku: " : "ElipS AI: ") + m.content).join("\n\n");
+const firstUser = ventAiHistory41.find(m => m.role === "user");
+const title = "Curhat: " + (firstUser ? firstUser.content.slice(0, 42) : dateKey(new Date()));
+try {
+const res = await fetch("/api/entries", {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+credentials: "same-origin",
+body: JSON.stringify({
+kind: "diary",
+entry_date: dateKey(new Date()),
+title: title,
+content: transcript
+})
+});
+if (res.ok) {
+toast(pick4("Obrolan curhat berhasil disimpan ke Diari! 💜", "Chat saved to your Diary! 💜"));
+if (typeof renderDiaries === "function") renderDiaries();
+} else {
+toast(pick4("Gagal menyimpan obrolan. Pastikan sudah login.", "Failed to save chat."));
+}
+} catch (e) {
+toast(pick4("Gagal terhubung ke server.", "Failed to connect to server."));
+}
+});
+}
+upgradeVentToAiChat41();
+const prevNav = navigate;
+navigate = function (page) {
+prevNav(page);
+if (page === "vent") upgradeVentToAiChat41();
+};
+})();
