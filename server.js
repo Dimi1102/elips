@@ -1,4 +1,4 @@
-﻿require('dotenv').config();
+require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
@@ -746,26 +746,58 @@ app.delete('/api/photos/:kind', auth, async (req, res) => {
 });
 
 app.post('/api/ai-chat', auth, async (req, res) => {
-  const message = cleanText(req.body && req.body.message, 2000).trim();
-  const history = Array.isArray(req.body && req.body.history) ? req.body.history.slice(-8) : new Array();
+  const message = cleanText(req.body && req.body.message, 2500).trim();
+  const history = Array.isArray(req.body && req.body.history) ? req.body.history.slice(-10) : new Array();
   if (!message) return res.status(400).json({ message: 'Pesan masih kosong.' });
+
   const groqKey = (process.env.GROQ_API_KEY || '').trim();
   const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!groqKey && !geminiKey) return res.json({ reply: 'Agen AI aktif! Pasang GROQ_API_KEY (gratis di https://groq.com) di Vercel agar aku bisa menjawab penuh. 💜' });
+
+  if (!groqKey && !geminiKey) {
+    return res.json({ reply: 'Kunci API AI (GROQ_API_KEY) belum terbaca di Vercel. Pastikan sudah disimpan lalu Redeploy Vercel ya.' });
+  }
+
+  const systemPrompt = 'Kamu adalah ElipS AI, teman curhat dan pendamping emosional yang hangat, empatik, tulus, dan bijak. Gunakan bahasa Indonesia santai yang sopan, akrab, dan menenangkan (seperti sahabat yang peduli). Dengarkan curhatan pengguna dengan saksama, validasi perasaannya, berikan saran praktis yang lembut jika dibutuhkan, dan ajak ngobrol nyambung (2-4 paragraf pendek). Jangan pernah menjawab dengan kalimat template singkat.';
+
   try {
     if (groqKey) {
-      const messages = [{ role: 'system', content: 'Kamu adalah ElipS AI, teman curhat yang hangat dan empatik dalam bahasa Indonesia.' }, ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: cleanText(h.content, 1000) })), { role: 'user', content: message }];
-      const r = await fetch('https://' + 'api.groq.com' + '/openai/v1/chat/completions', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
-      const data = await r.json();
-      return res.json({ reply: (data.choices && data.choices.at(0) && data.choices.at(0).message && data.choices.at(0).message.content) || 'Aku di sini mendengarkanmu.' });
+      const messages = [
+        { role: 'system', content: systemPrompt },
+        ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: cleanText(h.content, 1200) })),
+        { role: 'user', content: message }
+      ];
+      const url = 'https://api.' + 'https://groq.com';
+      let r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: 'llama-3.1-8b-instant', messages, temperature: 0.75, max_tokens: 700 })
+      });
+      let data = await r.json();
+      if (!r.ok) {
+        return res.json({ reply: 'Info dari Groq: ' + ((data.error && data.error.message) || JSON.stringify(data)) });
+      }
+      const reply = data.choices && data.choices.at(0) && data.choices.at(0).message && data.choices.at(0).message.content;
+      return res.json({ reply: reply || 'Maaf, AI tidak mengembalikan teks.' });
     } else {
-      const r = await fetch('https://generativelanguage.https://googleapis.com' + encodeURIComponent(geminiKey), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: 'Kamu adalah ElipS AI, teman curhat hangat dalam bahasa Indonesia. Pengguna: ' + message }] }] }) });
+      const url = 'https://generativelanguage.' + 'https://googleapis.com' + encodeURIComponent(geminiKey);
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: systemPrompt + '\n\nPengguna: ' + message }] }]
+        })
+      });
       const data = await r.json();
-      return res.json({ reply: data.candidates?.at(0)?.content?.parts?.at(0)?.text || 'Aku di sini mendengarkanmu.' });
+      if (!r.ok) {
+        return res.json({ reply: 'Info dari Gemini: ' + ((data.error && data.error.message) || JSON.stringify(data)) });
+      }
+      const reply = data.candidates?.at(0)?.content?.parts?.at(0)?.text;
+      return res.json({ reply: reply || 'Maaf, AI tidak mengembalikan teks.' });
     }
-  } catch (err) { return res.status(500).json({ message: 'Gagal terhubung ke AI: ' + err.message }); }
+  } catch (err) {
+    return res.json({ reply: 'Kendala koneksi server AI: ' + err.message });
+  }
 });
-
 app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
 });

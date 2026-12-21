@@ -13310,3 +13310,47 @@ prevNav(page);
 if (page === "vent") upgradeVentToAiChat41();
 };
 })();
+/* PILIHAN GAYA BUBBLE POP-UP DI RUANG CURHAT AI */
+(function () {
+    function injectBubblePicker41() {
+        const chatBox = $("ventAiChat41");
+        if (!chatBox || $("ventBubblePicker41")) return;
+
+        const savedStyle = localStorage.getItem("elipsVentBubble41") || "glass";
+        chatBox.classList.add("style-" + savedStyle);
+
+        const picker = document.createElement("div");
+        picker.id = "ventBubblePicker41";
+        picker.className = "vent-bubble-picker41";
+
+        const lbl = document.createElement("span");
+        lbl.textContent = pick4("Gaya Pesan:", "Bubble Style:");
+        picker.appendChild(lbl);
+
+        const styles = [
+            ["glass", pick4("✨ Glass Blur", "✨ Glass Blur")],
+            ["neon", pick4("🌌 Neon Glow", "🌌 Neon Glow")],
+            ["pill", pick4("☁️ Lembut", "☁️ Soft Pill")],
+            ["minimal", pick4("◻️ Minimalis", "◻️ Minimal")]
+        ];
+
+        styles.forEach(([key, title]) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "vb-opt41" + (savedStyle === key ? " active" : "");
+            btn.textContent = title;
+            btn.addEventListener("click", () => {
+                styles.forEach(([k]) => chatBox.classList.remove("style-" + k));
+                chatBox.classList.add("style-" + key);
+                picker.querySelectorAll(".vb-opt41").forEach(b => b.classList.remove("active"));
+                btn.classList.add("active");
+                try { localStorage.setItem("elipsVentBubble41", key); } catch (e) {}
+            });
+            picker.appendChild(btn);
+        });
+
+        chatBox.parentNode.insertBefore(picker, chatBox);
+    }
+
+    setInterval(injectBubblePicker41, 800);
+})();
