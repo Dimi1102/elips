@@ -12986,3 +12986,104 @@ initializeApp = function () { prevInit(); ensureAiPage41(); renderProfileShowcas
         if (inp) setTimeout(() => inp.focus(), 80);
     };
 })();
+/* TEMAN ELIPS: AI BACA & KOMENTARI CERITA OTOMATIS JIKA DINYALAKAN */
+(function () {
+    function isMascotAiOn41() {
+        const st = typeof companionState === "function" ? companionState() : {};
+        return st.read !== false && localStorage.getItem("elipsMascotAi41") !== "off";
+    }
+
+    function setMascotAi41(on) {
+        try { localStorage.setItem("elipsMascotAi41", on ? "on" : "off"); } catch (e) {}
+        if (typeof setCompanionPermission === "function") setCompanionPermission(on);
+        syncMascotAiBtn41();
+    }
+
+    function syncMascotAiBtn41() {
+        const btn = $("companionAiToggle41");
+        if (!btn) return;
+        const on = isMascotAiOn41();
+        btn.classList.toggle("on41", on);
+        btn.innerHTML = '<span>✦ ' + pick4("Komentar AI", "AI Comments") + '</span><b>' + (on ? "ON" : "OFF") + '</b>';
+    }
+
+    const prevBuildEmotes = buildCompanionEmotes41;
+    buildCompanionEmotes41 = function () {
+        const menu = prevBuildEmotes();
+        if (menu && !$("companionAiToggle41")) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.id = "companionAiToggle41";
+            btn.className = "companion-ai-toggle41";
+            btn.addEventListener("click", e => {
+                e.preventDefault();
+                e.stopPropagation();
+                const next = !isMascotAiOn41();
+                setMascotAi41(next);
+                toast(next
+                    ? pick4("✦ Komentar AI dinyalakan! Aku akan mengomentari ceritamu.", "✦ AI Comments ON! I will comment on your stories.")
+                    : pick4("Komentar AI dimatikan. Aku akan diam menemani.", "AI Comments OFF. I will stay quiet."));
+            });
+            menu.appendChild(btn);
+        }
+        syncMascotAiBtn41();
+        return menu;
+    };
+
+    // Kembalikan klik maskot agar membuka menu emote & saklar AI (tanpa kolom ketik)
+    openCompanionChat = function () {
+        const el = $("companion");
+        if (!el || el.classList.contains("hidden")) return;
+        if (document.body.classList.contains("privacy-locked41")) return;
+        if (typeof tickleCompanion41 === "function") tickleCompanion41();
+        if (typeof toggleCompanionEmotes41 === "function") toggleCompanionEmotes41();
+    };
+
+    async function commentOnStoryWithAi41(title, content) {
+        if (!isMascotAiOn41()) return;
+        const cleanTitle = String(title || "").trim();
+        const cleanBody = String(content || "").trim();
+        if (!cleanBody || cleanBody.length < 4) return;
+
+        const el = $("companion");
+        if (!el || el.classList.contains("hidden")) return;
+
+        const name = typeof companionName41 === "function" ? companionName41() : "Elpy";
+        const mood = typeof analyzeSentiment === "function" ? analyzeSentiment(cleanTitle + " " + cleanBody) : "calm";
+        if (typeof setCompanionMood === "function") setCompanionMood(mood);
+
+        allowCompanionVoice41(25000);
+        if (typeof showCompanionTyping === "function") showCompanionTyping();
+
+        try {
+            const prompt = "Kamu adalah " + name + ", teman kecil berbentuk elips yang hangat dan empatik di aplikasi jurnal ElipS. Pengguna baru saja menulis cerita diari berjudul \"" + cleanTitle + "\" dengan isi:\n\"" + cleanBody.slice(0, 1500) + "\"\nBerikan 1-2 kalimat tanggapan atau komentar yang tulus, hangat, menenangkan, dan relevan dengan isi ceritanya dalam bahasa Indonesia (maksimal 35 kata, boleh tambah 1 emoji lembut).";
+            const res = await api41("/api/ai-chat", {
+                method: "POST",
+                body: { message: prompt, history: new Array() }
+            });
+            if (typeof stopCompanionTyping === "function") stopCompanionTyping();
+            const reply = res.data && (res.data.reply || res.data.message);
+            if (reply) {
+                allowCompanionVoice41(14000);
+                baseCompanionSayVoice41(reply, 12000, false);
+                if (typeof companionExpr41 === "function") companionExpr41(mood === "sad" ? "love" : "happy", 4500, mood);
+            }
+        } catch (e) {
+            if (typeof stopCompanionTyping === "function") stopCompanionTyping();
+        }
+    }
+
+    const prevSaveDiaryAi = saveDiary;
+    saveDiary = async function () {
+        const titleEl = $("diaryTitle");
+        const contentEl = $("diaryContent");
+        const titleVal = titleEl ? titleEl.value.trim() : "";
+        const contentVal = contentEl ? (contentEl.innerText || contentEl.value || "").trim() : "";
+
+        const res = await prevSaveDiaryAi();
+        if (titleVal && contentVal) {
+            commentOnStoryWithAi41(titleVal, contentVal);
+        }
+        return res;
+    };
+})();

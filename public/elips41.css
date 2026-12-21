@@ -1830,3 +1830,15 @@ body.book-open41 { overflow: hidden; }
     background: transparent; border: 0; color: var(--accent); font-size: 11px;
     font-weight: 600; cursor: pointer; padding: 0; text-decoration: underline;
 }
+
+/* TEMAN ELIPS: KOMENTAR AI OTOMATIS (TANPA KOLOM KETIK) */
+.companion-ai-box41, #companionChat { display: none !important; }
+.companion-ai-toggle41 {
+    grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; margin-top: 4px; padding: 7px 11px; border: 1px solid var(--line);
+    border-radius: 11px; background: var(--surface-2); color: var(--ink);
+    font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s ease;
+}
+.companion-ai-toggle41.on41 {
+    border-color: var(--accent); background: var(--accent-soft); color: var(--accent);
+}
