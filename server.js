@@ -1,4 +1,4 @@
-﻿require('dotenv').config();
+require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
@@ -134,6 +134,7 @@ app.use(express.static(publicDir));
 
 app.post('/api/register', authLimiter, async (req, res) => {
   const username = cleanText(req.body.username, 24).trim();
+  const email = cleanText(req.body.email, 120).trim().toLowerCase();
   const password = String(req.body.password || '');
 
   if (!/^[a-zA-Z0-9_ ]{3,24}$/.test(username)) {
@@ -149,8 +150,7 @@ app.post('/api/register', authLimiter, async (req, res) => {
     const recoveryCode = makeRecoveryCode();
     const recoveryHash = await bcrypt.hash(normalizeRecoveryCode(recoveryCode), 12);
     const result = await db.prepare(
-      'INSERT INTO users (username, password_hash, recovery_hash) VALUES (?, ?, ?)'
-    ).run(username, hash, recoveryHash);
+      'INSERT INTO users (username, email, password_hash, recovery_hash) VALUES (?, ?, ?, ?)').run(username, email, hash, recoveryHash);
 
     const user = { id: result.lastInsertRowid, username };
 
@@ -167,6 +167,7 @@ app.post('/api/register', authLimiter, async (req, res) => {
 
 app.post('/api/login', authLimiter, async (req, res) => {
   const username = cleanText(req.body.username, 24).trim();
+  const email = cleanText(req.body.email, 120).trim().toLowerCase();
   const password = String(req.body.password || '');
 
   const user = await db.prepare(
@@ -231,6 +232,7 @@ app.post('/api/recovery-code', auth, async (req, res) => {
 
 app.post('/api/recover', authLimiter, async (req, res) => {
   const username = cleanText(req.body.username, 24).trim();
+  const email = cleanText(req.body.email, 120).trim().toLowerCase();
   const code = normalizeRecoveryCode(req.body.code);
   const newPassword = String(req.body.newPassword || '');
 
@@ -743,6 +745,27 @@ app.delete('/api/photos/:kind', auth, async (req, res) => {
   res.json({ message: 'Foto dihapus.' });
 });
 
+app.post('/api/ai-chat', auth, async (req, res) => {
+  const message = cleanText(req.body && req.body.message, 2000).trim();
+  const history = Array.isArray(req.body && req.body.history) ? req.body.history.slice(-8) : new Array();
+  if (!message) return res.status(400).json({ message: 'Pesan masih kosong.' });
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!groqKey && !geminiKey) return res.json({ reply: 'Agen AI aktif! Pasang GROQ_API_KEY (gratis di https://groq.com) di Vercel agar aku bisa menjawab penuh. 💜' });
+  try {
+    if (groqKey) {
+      const messages = [{ role: 'system', content: 'Kamu adalah ElipS AI, teman curhat yang hangat dan empatik dalam bahasa Indonesia.' }, ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: cleanText(h.content, 1000) })), { role: 'user', content: message }];
+      const r = await fetch('https://https://groq.com', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
+      const data = await r.json();
+      return res.json({ reply: (data.choices && data.choices.at(0) && data.choices.at(0).message && data.choices.at(0).message.content) || 'Aku di sini mendengarkanmu.' });
+    } else {
+      const r = await fetch('https://https://googleapis.com' + encodeURIComponent(geminiKey), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: 'Kamu adalah ElipS AI, teman curhat hangat dalam bahasa Indonesia. Pengguna: ' + message }] }] }) });
+      const data = await r.json();
+      return res.json({ reply: data.candidates?.at(0)?.content?.parts?.at(0)?.text || 'Aku di sini mendengarkanmu.' });
+    }
+  } catch (err) { return res.status(500).json({ message: 'Gagal terhubung ke AI: ' + err.message }); }
+});
+
 app.use('/api', (_req, res) => {
   res.status(404).json({ message: 'Endpoint tidak ditemukan.' });
 });
@@ -1063,6 +1086,7 @@ CREATE TABLE IF NOT EXISTS files (
       .map(column => column.name);
     if (!userColumns.includes('recovery_hash')) {
       await db.exec("ALTER TABLE users ADD COLUMN recovery_hash TEXT DEFAULT ''");
+    if (!userColumns.includes('email')) { await db.exec("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''"); }
     }
   } catch {
     // kolom sudah ada

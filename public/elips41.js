@@ -12776,3 +12776,109 @@ navigate = function (page) {
 };
 
 
+
+/* PEMBARUAN: EMAIL DAFTAR, PROFIL BERISI, & AGEN AI ELIPS */
+(function () {
+    const prevRegister = register;
+    register = async function () {
+        const emailEl = $("registerEmail");
+        const email = emailEl ? emailEl.value.trim().toLowerCase() : "";
+        if (emailEl && (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return authError(pick4("Masukkan alamat email yang valid.", "Please enter a valid email address."));
+        const name = ($("registerName").value || "").trim(), password = $("registerPassword").value || "", confirm = $("confirmPassword").value || "", username = name.toLowerCase();
+        if (!name || !password || !confirm || password.length < 6 || password !== confirm) return prevRegister();
+        try {
+            const result = await api41("/api/register", { method: "POST", body: { username, email, password } });
+            if (result && result.ok) {
+                currentUser = username; await ensureLocalAccount41(username, password, name);
+                const acc = getAccount() || {}; acc.email = email; localStorage.setItem("elipsAccount_" + username, JSON.stringify(acc));
+                await pullServerState41(); localStorage.setItem("elipsSession", username);
+                try { sessionStorage.setItem("elipsAuthFresh41", "1"); } catch (e) {}
+                if (result.data && result.data.recoveryCode) showRecoveryCode41(result.data.recoveryCode, true);
+                enterApp(); return;
+            }
+            if (result && result.status === 409) return authError(pick4("Nama atau email tersebut sudah digunakan.", "Name or email is already taken."));
+        } catch (e) {}
+        return prevRegister();
+    };
+
+    async function renderProfileShowcase41() {
+        const panel = document.querySelector("#profile .profile-panel");
+        if (!panel) return;
+        let box = $("profileShowcase41");
+        if (!box) { box = document.createElement("div"); box.id = "profileShowcase41"; box.className = "profile-showcase41"; panel.appendChild(box); }
+        let entries = new Array();
+        try { const r = await fetch("/api/entries", { credentials: "include" }); if (r.ok) entries = await r.json(); } catch (e) {}
+        if (!entries.length) entries = getData("diaries") || new Array();
+        const moods = getData("moods") || new Array(), tasks = (getData("tasks") || new Array()).filter(t => t.done);
+        const words = entries.reduce((sum, item) => sum + String(item.content || "").trim().split(/\s+/).filter(Boolean).length, 0);
+        const acc = getAccount() || {};
+        box.innerHTML = "";
+const h3 = document.createElement("h3"); h3.textContent = pick4("Jejak Perjalananmu", "Your Journey"); box.appendChild(h3);
+if (acc.email) { const em = document.createElement("p"); em.style.cssText = "margin:-6px 0 12px;font-size:12.5px;color:var(--muted);"; em.textContent = "📧 " + acc.email; box.appendChild(em); }
+const metrics = document.createElement("div"); metrics.className = "profile-metrics41";
+[[pick4("Total Cerita", "Total Stories"), entries.length], [pick4("Kata Tertulis", "Words Written"), words], [pick4("Catatan Mood", "Mood Logs"), moods.length], [pick4("Rencana Selesai", "Tasks Done"), tasks.length]].forEach(([lbl, val]) => {
+const c = document.createElement("div"); c.className = "pm-card41";
+const s = document.createElement("span"); s.textContent = lbl; const b = document.createElement("b"); b.textContent = String(val);
+c.append(s, b); metrics.appendChild(c);
+});
+box.appendChild(metrics);
+const badgesWrap = document.createElement("div"); badgesWrap.className = "profile-badges41";
+["🌱 " + pick4("Anggota Resmi ElipS", "Official ElipS Member"), entries.length >= 1 ? "✍️ " + pick4("Penulis Pertama", "First Storyteller") : null, entries.length >= 5 ? "📖 " + pick4("Pencatat Tekun", "Dedicated Writer") : null, moods.length >= 1 ? "💫 " + pick4("Peka Perasaan", "Mindful Soul") : null, tasks.length >= 3 ? "⚡ " + pick4("Produktif", "Productive") : null].filter(Boolean).forEach(txt => {
+const sp = document.createElement("span"); sp.className = "p-badge41"; sp.textContent = txt; badgesWrap.appendChild(sp);
+});
+box.appendChild(badgesWrap);
+}
+const prevLoadProfile = loadProfile;
+loadProfile = function () { prevLoadProfile(); renderProfileShowcase41(); };
+let aiHistory41 = new Array();
+function ensureAiPage41() {
+const nav = document.querySelector(".sidebar nav"), guideBtn = $("navGuideBtn41");
+if (nav && !$("navAiBtn41")) {
+const btn = document.createElement("button"); btn.type = "button"; btn.id = "navAiBtn41"; btn.className = "nav-item"; btn.dataset.page = "aiagent"; btn.textContent = "✦ ElipS AI";
+btn.addEventListener("click", () => navigate("aiagent")); nav.insertBefore(btn, guideBtn || null);
+}
+const main = document.querySelector(".main-content");
+if (main && !$("aiagent")) {
+const sec = document.createElement("section"); sec.id = "aiagent"; sec.className = "page";
+const head = document.createElement("div"); head.className = "page-heading";
+const eye = document.createElement("span"); eye.className = "eyebrow"; eye.textContent = "ASISTEN PRIBADIMU";
+const h1 = document.createElement("h1"); h1.textContent = "ElipS AI.";
+const sub = document.createElement("p"); sub.textContent = "Teman ngobrol cerdas yang siap mendengarkan curhat, memberi sudut pandang tenang, atau membantumu merangkai kata.";
+head.append(eye, h1, sub);
+const box = document.createElement("div"); box.className = "ai-agent-box41";
+const list = document.createElement("div"); list.id = "aiMessages41"; list.className = "ai-messages41";
+const welcomeMsg = document.createElement("div"); welcomeMsg.className = "ai-msg41 bot"; welcomeMsg.textContent = "Halo! Aku ElipS AI 🌙 Ceritakan apa pun yang sedang kamu rasakan atau pikirkan hari ini. Aku siap mendengarkan.";
+list.appendChild(welcomeMsg);
+const form = document.createElement("form"); form.id = "aiForm41"; form.className = "ai-form41";
+const inp = document.createElement("input"); inp.id = "aiInput41"; inp.type = "text"; inp.placeholder = "Tulis pesan atau curhatanmu ke ElipS AI..."; inp.autocomplete = "off";
+const sendBtn = document.createElement("button"); sendBtn.type = "submit"; sendBtn.className = "primary-button"; sendBtn.textContent = "Kirim ↗";
+form.append(inp, sendBtn); box.append(list, form); sec.append(head, box);
+main.insertBefore(sec, main.querySelector("footer") || null);
+form.addEventListener("submit", async event => {
+event.preventDefault(); const text = (inp.value || "").trim(); if (!text) return; inp.value = "";
+const userDiv = document.createElement("div"); userDiv.className = "ai-msg41 user"; userDiv.textContent = text; list.appendChild(userDiv);
+const botDiv = document.createElement("div"); botDiv.className = "ai-msg41 bot"; botDiv.textContent = "Sedang mengetik..."; list.appendChild(botDiv); list.scrollTop = list.scrollHeight;
+try {
+const res = await api41("/api/ai-chat", { method: "POST", body: { message: text, history: aiHistory41 } });
+const reply = (res.data && (res.data.reply || res.data.message)) || "Maaf, aku sedang tidak bisa merespons.";
+botDiv.textContent = reply; aiHistory41.push({ role: "user", content: text }, { role: "assistant", content: reply });
+} catch (e) { botDiv.textContent = "Koneksi terputus. Coba kirim lagi ya."; }
+list.scrollTop = list.scrollHeight;
+});
+}
+const grid = document.querySelector("#home .home-grid");
+if (grid && !grid.querySelector('[data-home41="aiagent"]')) {
+const card = document.createElement("article"); card.className = "feature-card feature-card41"; card.dataset.home41 = "aiagent";
+const ic = document.createElement("span"); ic.className = "feature-icon"; ic.textContent = "✦";
+const ey = document.createElement("span"); ey.className = "eyebrow"; ey.textContent = "TEMAN NGOBROL";
+const h2 = document.createElement("h2"); h2.textContent = "ElipS AI";
+const p = document.createElement("p"); p.textContent = "Curhat & refleksi bersama asisten AI cerdas.";
+const ar = document.createElement("span"); ar.className = "card-arrow"; ar.textContent = "↗";
+card.append(ic, ey, h2, p, ar); card.addEventListener("click", () => navigate("aiagent"));
+grid.insertBefore(card, grid.firstChild);
+}
+}
+ensureAiPage41();
+const prevInit = initializeApp;
+initializeApp = function () { prevInit(); ensureAiPage41(); renderProfileShowcase41(); };
+})();
