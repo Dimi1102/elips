@@ -755,11 +755,11 @@ app.post('/api/ai-chat', auth, async (req, res) => {
   try {
     if (groqKey) {
       const messages = [{ role: 'system', content: 'Kamu adalah ElipS AI, teman curhat yang hangat dan empatik dalam bahasa Indonesia.' }, ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: cleanText(h.content, 1000) })), { role: 'user', content: message }];
-      const r = await fetch('https://https://groq.com', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
+      const r = await fetch('https://api.https://groq.com', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
       const data = await r.json();
       return res.json({ reply: (data.choices && data.choices.at(0) && data.choices.at(0).message && data.choices.at(0).message.content) || 'Aku di sini mendengarkanmu.' });
     } else {
-      const r = await fetch('https://https://googleapis.com' + encodeURIComponent(geminiKey), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: 'Kamu adalah ElipS AI, teman curhat hangat dalam bahasa Indonesia. Pengguna: ' + message }] }] }) });
+      const r = await fetch('https://generativelanguage.https://googleapis.com' + encodeURIComponent(geminiKey), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: 'Kamu adalah ElipS AI, teman curhat hangat dalam bahasa Indonesia. Pengguna: ' + message }] }] }) });
       const data = await r.json();
       return res.json({ reply: data.candidates?.at(0)?.content?.parts?.at(0)?.text || 'Aku di sini mendengarkanmu.' });
     }

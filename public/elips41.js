@@ -12882,3 +12882,107 @@ ensureAiPage41();
 const prevInit = initializeApp;
 initializeApp = function () { prevInit(); ensureAiPage41(); renderProfileShowcase41(); };
 })();
+/* TEMAN ELIPS = AGEN AI INTERAKTIF */
+(function () {
+    let mascotHistory41 = new Array();
+
+    function ensureMascotAiBox41() {
+        const bubble = $("companionBubble");
+        if (!bubble || $("companionAiBox41")) return;
+
+        const box = document.createElement("div");
+        box.id = "companionAiBox41";
+        box.className = "companion-ai-box41";
+
+        const form = document.createElement("form");
+        form.className = "companion-ai-form41";
+        const inp = document.createElement("input");
+        inp.id = "companionAiInput41";
+        inp.type = "text";
+        inp.placeholder = pick4("Ngobrol sama aku...", "Chat with me...");
+        inp.autocomplete = "off";
+
+        const btn = document.createElement("button");
+        btn.type = "submit";
+        btn.textContent = "↗";
+        form.append(inp, btn);
+
+        const sub = document.createElement("div");
+        sub.className = "companion-ai-sub41";
+        const tag = document.createElement("span");
+        tag.textContent = "✦ AI";
+        const emoteLink = document.createElement("button");
+        emoteLink.type = "button";
+        emoteLink.className = "companion-ai-emotes-link41";
+        emoteLink.textContent = pick4("Pilih ekspresi 😊", "Emotes 😊");
+        emoteLink.addEventListener("click", e => {
+            e.stopPropagation();
+            if (typeof toggleCompanionEmotes41 === "function") toggleCompanionEmotes41();
+        });
+        sub.append(tag, emoteLink);
+
+        box.append(form, sub);
+        bubble.appendChild(box);
+
+        form.addEventListener("pointerdown", e => e.stopPropagation());
+        form.addEventListener("submit", async e => {
+            e.preventDefault();
+            e.stopPropagation();
+            const text = (inp.value || "").trim();
+            if (!text) return;
+            inp.value = "";
+
+            const mood = typeof chatMood41 === "function" ? chatMood41(text) : "calm";
+            if (typeof setCompanionMood === "function") setCompanionMood(mood);
+            if (typeof showCompanionTyping === "function") showCompanionTyping();
+
+            allowCompanionVoice41(35000);
+            baseCompanionSayVoice41("...", 30000, true);
+
+            try {
+                const name = typeof companionName41 === "function" ? companionName41() : "Elpy";
+                const promptMsg = "[Nama kamu adalah " + name + ", teman kecil berbentuk elips di aplikasi ElipS] " + text;
+                const res = await api41("/api/ai-chat", {
+                    method: "POST",
+                    body: { message: promptMsg, history: mascotHistory41 }
+                });
+                if (typeof stopCompanionTyping === "function") stopCompanionTyping();
+                const reply = (res.data && (res.data.reply || res.data.message)) || pick4("Aku di sini mendengarkanmu. 💜", "I am here listening to you. 💜");
+                mascotHistory41.push({ role: "user", content: text }, { role: "assistant", content: reply });
+                if (mascotHistory41.length > 10) mascotHistory41 = mascotHistory41.slice(-10);
+
+                allowCompanionVoice41(35000);
+                baseCompanionSayVoice41(reply, 30000, true);
+                if (typeof companionExpr41 === "function") companionExpr41(mood === "sad" ? "sad" : "happy", 3500, mood);
+            } catch (err) {
+                if (typeof stopCompanionTyping === "function") stopCompanionTyping();
+                allowCompanionVoice41(15000);
+                baseCompanionSayVoice41(pick4("Sinyal lagi putus, coba kirim lagi ya. 🌙", "Connection lost, try again. 🌙"), 12000, true);
+            }
+            inp.focus();
+        });
+    }
+
+    openCompanionChat = function () {
+        const el = $("companion");
+        const bubble = $("companionBubble");
+        const text = $("companionText");
+        if (!el || !bubble || !text || el.classList.contains("hidden")) return;
+        if (document.body.classList.contains("privacy-locked41")) return;
+
+        ensureMascotAiBox41();
+        if (typeof closeCompanionEmotes41 === "function") closeCompanionEmotes41();
+
+        el.dataset.below = el.getBoundingClientRect().top < 160 ? "1" : "";
+        const name = typeof companionName41 === "function" ? companionName41() : "Elpy";
+        if (!mascotHistory41.length) {
+            text.textContent = pick4(
+                "Hai! Aku " + name + " 🌙 Mau curhat atau ngobrol apa hari ini?",
+                "Hi! I'm " + name + " 🌙 What would you like to talk about today?"
+            );
+        }
+        bubble.classList.add("show");
+        const inp = $("companionAiInput41");
+        if (inp) setTimeout(() => inp.focus(), 80);
+    };
+})();

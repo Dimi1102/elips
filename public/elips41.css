@@ -1810,3 +1810,23 @@ body.book-open41 { overflow: hidden; }
 .ai-form41 { display: flex; gap: 8px; }
 .ai-form41 input { flex: 1; margin: 0; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); }
 .ai-form41 button { width: auto; margin: 0; padding: 11px 18px; }
+/* TEMAN ELIPS TERINTEGRASI AGEN AI */
+#navAiBtn41, [data-home41="aiagent"], #aiagent { display: none !important; }
+.companion-ai-box41 {
+    margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line);
+    display: flex; flex-direction: column; gap: 6px; min-width: 220px; max-width: 260px;
+}
+.companion-ai-form41 { display: flex; gap: 5px; }
+.companion-ai-form41 input {
+    flex: 1; min-width: 0; margin: 0; padding: 7px 10px; font-size: 12px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink);
+}
+.companion-ai-form41 button {
+    width: auto; margin: 0; padding: 7px 11px; font-size: 12px; border-radius: 10px;
+    border: 0; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer;
+}
+.companion-ai-sub41 { display: flex; justify-content: space-between; align-items: center; font-size: 10.5px; color: var(--muted); }
+.companion-ai-emotes-link41 {
+    background: transparent; border: 0; color: var(--accent); font-size: 11px;
+    font-weight: 600; cursor: pointer; padding: 0; text-decoration: underline;
+}
