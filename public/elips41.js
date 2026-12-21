@@ -13354,3 +13354,74 @@ if (page === "vent") upgradeVentToAiChat41();
 
     setInterval(injectBubblePicker41, 800);
 })();
+/* PERBAIKAN FINAL SIMPAN CERITA DIARI (LANGSUNG KE SERVER & ANTI-MACET) */
+window.saveDiary = async function () {
+    if (typeof stopDiaryMic41 === "function") {
+        try { stopDiaryMic41(true); } catch (e) {}
+    }
+
+    const titleEl = document.getElementById("diaryTitle");
+    const editor = document.getElementById("diaryContent");
+    const title = titleEl ? titleEl.value.trim() : "";
+    const plain = editor ? (editor.innerText || editor.textContent || editor.value || "").trim() : "";
+
+    if (!title || !plain) {
+        return toast(pick4("Isi judul dan ceritamu terlebih dahulu.", "Fill in the title and your story first."));
+    }
+
+    const date = dateKey(new Date());
+    const saveBtn = document.querySelector("#diaryPaper .paper-footer button:last-child");
+    if (saveBtn) saveBtn.disabled = true;
+
+    try {
+        const res = await fetch("/api/entries", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+                kind: "diary",
+                entry_date: date,
+                title: title,
+                content: plain
+            })
+        });
+
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok) {
+            if (saveBtn) saveBtn.disabled = false;
+            if (res.status === 401) {
+                return toast(pick4("Sesi login habis. Klik Keluar di kiri bawah lalu Masuk lagi ya!", "Session expired. Please Log out and Log in again!"));
+            }
+            return toast(data.message || pick4("Gagal menyimpan cerita ke server.", "Failed to save story."));
+        }
+
+        // Berhasil tersimpan di server Turso!
+        if (titleEl) titleEl.value = "";
+        if (editor) editor.innerHTML = "";
+        const wc = document.getElementById("wordCount");
+        if (wc) wc.textContent = pick4("0 kata", "0 words");
+
+        // Sinkronkan juga ke data lokal & buka kunci riwayat agar langsung terlihat
+        const diaries = getData("diaries") || new Array();
+        diaries.unshift({
+            id: data.id || Date.now(),
+            title: title,
+            content: plain,
+            date: date,
+            createdAt: new Date().toISOString()
+        });
+        setData("diaries", diaries);
+
+        if (typeof diaryUnlocked !== "undefined") diaryUnlocked = true;
+        if (typeof renderDiaries === "function") await renderDiaries();
+        if (typeof renderHomeStats41 === "function") renderHomeStats41();
+        if (typeof commentOnStoryWithAi41 === "function") commentOnStoryWithAi41(title, plain);
+
+        toast(pick4("Cerita berhasil disimpan ke server! ✨", "Story saved to server! ✨"));
+    } catch (err) {
+        toast(pick4("Gagal terhubung ke server: ", "Server error: ") + err.message);
+    } finally {
+        if (saveBtn) saveBtn.disabled = false;
+    }
+};
