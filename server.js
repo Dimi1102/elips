@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
@@ -755,7 +755,7 @@ app.post('/api/ai-chat', auth, async (req, res) => {
   try {
     if (groqKey) {
       const messages = [{ role: 'system', content: 'Kamu adalah ElipS AI, teman curhat yang hangat dan empatik dalam bahasa Indonesia.' }, ...history.map(h => ({ role: h.role === 'user' ? 'user' : 'assistant', content: cleanText(h.content, 1000) })), { role: 'user', content: message }];
-      const r = await fetch('https://api.https://groq.com', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
+      const r = await fetch('https://groq.com', { method: 'POST', headers: { 'Authorization': 'Bearer ' + groqKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages, temperature: 0.7, max_tokens: 600 }) });
       const data = await r.json();
       return res.json({ reply: (data.choices && data.choices.at(0) && data.choices.at(0).message && data.choices.at(0).message.content) || 'Aku di sini mendengarkanmu.' });
     } else {
@@ -1125,6 +1125,7 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
 
 
 
