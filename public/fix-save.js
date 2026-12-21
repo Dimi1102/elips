@@ -1,5 +1,5 @@
 (function () {
-    async function handleSaveDiaryClean(event) {
+    async function handleSaveDiaryFast(event) {
         if (event) {
             event.preventDefault();
             event.stopPropagation();
@@ -16,7 +16,6 @@
 
         if (!title || !plain) {
             if (typeof toast === "function") toast("Isi judul dan ceritamu terlebih dahulu.");
-            else alert("Isi judul dan ceritamu terlebih dahulu.");
             return;
         }
 
@@ -28,11 +27,15 @@
             saveBtn.textContent = "Menyimpan...";
         }
 
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+
         try {
             const res = await fetch("/api/entries", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "same-origin",
+                signal: controller.signal,
                 body: JSON.stringify({
                     kind: "diary",
                     entry_date: date,
@@ -40,20 +43,19 @@
                     content: plain
                 })
             });
+            clearTimeout(timer);
 
             const data = await res.json().catch(() => ({}));
 
             if (!res.ok) {
                 if (res.status === 401) {
                     if (typeof toast === "function") toast("Sesi login habis! Klik Keluar di kiri bawah lalu Masuk lagi ya.");
-                    else alert("Sesi login habis! Klik Keluar lalu Masuk lagi.");
                 } else {
-                    if (typeof toast === "function") toast(data.message || "Gagal menyimpan cerita ke server.");
+                    if (typeof toast === "function") toast(data.message || "Gagal menyimpan (" + res.status + ").");
                 }
                 return;
             }
 
-            // Berhasil tersimpan di server Turso!
             if (titleEl) titleEl.value = "";
             if (editor) editor.innerHTML = "";
             const wc = document.getElementById("wordCount");
@@ -77,7 +79,7 @@
 
             if (typeof diaryUnlocked !== "undefined") diaryUnlocked = true;
             if (typeof renderDiaries === "function") {
-                try { await renderDiaries(); } catch (e) {}
+                try { renderDiaries(); } catch (e) {}
             }
             if (typeof renderHomeStats41 === "function") {
                 try { renderHomeStats41(); } catch (e) {}
@@ -85,32 +87,35 @@
 
             if (typeof toast === "function") toast("Cerita berhasil disimpan ke server! ✨");
 
-            // Panggil komentar AI maskot jika dinyalakan
+            // Komentar AI maskot (berjalan di latar belakang tanpa menahan tombol)
             const aiOn = localStorage.getItem("elipsMascotAi41") !== "off";
             if (aiOn && typeof baseCompanionSayVoice41 === "function") {
-                try {
-                    if (typeof allowCompanionVoice41 === "function") allowCompanionVoice41(25000);
-                    if (typeof showCompanionTyping === "function") showCompanionTyping();
-                    const aiRes = await fetch("/api/ai-chat", {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        credentials: "same-origin",
-                        body: JSON.stringify({
-                            message: 'Pengguna baru saja menulis cerita diari berjudul "' + title + '" dengan isi: "' + plain.slice(0, 1200) + '". Berikan 1-2 kalimat komentar hangat dan empatik dalam bahasa Indonesia (maksimal 35 kata).'
-                        })
-                    });
-                    const aiData = await aiRes.json().catch(() => ({}));
+                if (typeof allowCompanionVoice41 === "function") allowCompanionVoice41(25000);
+                if (typeof showCompanionTyping === "function") showCompanionTyping();
+                fetch("/api/ai-chat", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "same-origin",
+                    body: JSON.stringify({
+                        message: 'Pengguna baru saja menulis cerita diari berjudul "' + title + '" dengan isi: "' + plain.slice(0, 1200) + '". Berikan 1-2 kalimat komentar hangat dan empatik dalam bahasa Indonesia (maksimal 35 kata).'
+                    })
+                }).then(r => r.json()).then(aiData => {
                     if (typeof stopCompanionTyping === "function") stopCompanionTyping();
-                    if (aiData.reply) {
+                    if (aiData && aiData.reply) {
                         if (typeof allowCompanionVoice41 === "function") allowCompanionVoice41(14000);
                         baseCompanionSayVoice41(aiData.reply, 12000, false);
                     }
-                } catch (e) {
+                }).catch(() => {
                     if (typeof stopCompanionTyping === "function") stopCompanionTyping();
-                }
+                });
             }
         } catch (err) {
-            if (typeof toast === "function") toast("Gagal terhubung ke server.");
+            clearTimeout(timer);
+            if (err && err.name === "AbortError") {
+                if (typeof toast === "function") toast("Server lambat merespons. Coba klik Simpan lagi.");
+            } else {
+                if (typeof toast === "function") toast("Gagal terhubung ke server.");
+            }
         } finally {
             if (saveBtn) {
                 saveBtn.disabled = false;
@@ -119,14 +124,14 @@
         }
     }
 
-    window.saveDiary = handleSaveDiaryClean;
+    window.saveDiary = handleSaveDiaryFast;
 
     function attachSaveListener() {
         const btn = document.querySelector("#diaryPaper .paper-footer button:last-child");
-        if (btn && !btn.dataset.cleanSaveBound) {
-            btn.dataset.cleanSaveBound = "1";
+        if (btn && !btn.dataset.fastSaveBound) {
+            btn.dataset.fastSaveBound = "1";
             btn.removeAttribute("onclick");
-            btn.addEventListener("click", handleSaveDiaryClean);
+            btn.addEventListener("click", handleSaveDiaryFast);
         }
     }
 
@@ -135,5 +140,5 @@
     } else {
         attachSaveListener();
     }
-    setInterval(attachSaveListener, 1000);
+    setInterval(attachSaveListener, 800);
 })();
