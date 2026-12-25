@@ -13,9 +13,27 @@ const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 
 const db = require('./db');
+// === ELIPS_BIND_GLOBAL_DB ===
+if (typeof db !== "undefined" && db && typeof db.execute === "function") {
+  globalThis.db = db;
+  globalThis.__elipsDb = db;
+} else if (typeof turso !== "undefined" && turso && typeof turso.execute === "function") {
+  globalThis.db = turso;
+  globalThis.__elipsDb = turso;
+} else if (typeof client !== "undefined" && client && typeof client.execute === "function") {
+  globalThis.db = client;
+  globalThis.__elipsDb = client;
+}
 const storage = require('./storage');
 
 const app = express();
+// === ELIPS_ATTACH_ROUTES_CALL ===
+if (typeof app !== "undefined" && app) {
+  globalThis.app = app;
+  if (typeof globalThis.elipsAttachRoutes === "function") {
+    globalThis.elipsAttachRoutes(app);
+  }
+}
 if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 const SECRET = process.env.JWT_SECRET;
@@ -1216,24 +1234,15 @@ if (require.main === module) {
 }
 
 module.exports = app;
-
-
-
-
-
-
-
-
-
 // === ELIPS_TURSO_SYNC_PATCH_V1 ===
-import crypto from "crypto";
+const crypto = require("crypto");
 
-function elipsHashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+function elipsHashPasswordV2(password, salt = crypto.randomBytes(16).toString("hex")) {
   const derived = crypto.scryptSync(String(password || ""), salt, 64).toString("hex");
   return ${salt}:;
 }
 
-function elipsVerifyPassword(password, storedHash) {
+function elipsVerifyPasswordV2(password, storedHash) {
   if (!storedHash || !password) return false;
   const raw = String(storedHash);
   if (raw.includes(":")) {
@@ -1248,14 +1257,14 @@ function elipsVerifyPassword(password, storedHash) {
   return sha === raw;
 }
 
-function elipsSignToken(payload) {
+function elipsSignTokenV2(payload) {
   const secret = process.env.JWT_SECRET || "elips-dev-secret-change-me";
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto.createHmac("sha256", secret).update(body).digest("base64url");
   return ${body}.;
 }
 
-function elipsVerifyToken(token) {
+function elipsVerifyTokenV2(token) {
   if (!token) return null;
   const secret = process.env.JWT_SECRET || "elips-dev-secret-change-me";
   const parts = String(token).split(".");
@@ -1274,15 +1283,15 @@ function elipsVerifyToken(token) {
   }
 }
 
-function elipsReadSession(req) {
+function elipsReadSessionV2(req) {
   const cookieHeader = req.headers?.cookie || "";
   const match = cookieHeader.match(/(?:^|;\s*)elips_session=([^;]+)/);
   if (!match) return null;
-  return elipsVerifyToken(decodeURIComponent(match[1]));
+  return elipsVerifyTokenV2(decodeURIComponent(match[1]));
 }
 
-function elipsSetSessionCookie(res, userId, username) {
-  const token = elipsSignToken({
+function elipsSetSessionCookieV2(res, userId, username) {
+  const token = elipsSignTokenV2({
     uid: userId,
     username,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 14
@@ -1294,9 +1303,21 @@ function elipsSetSessionCookie(res, userId, username) {
   );
 }
 
-async function elipsEnsureSchema(dbClient) {
-  if (!dbClient || typeof dbClient.execute !== "function") return;
-  await dbClient.execute(
+function elipsResolveDbV2() {
+  const candidates = [
+    globalThis.db,
+    globalThis.__elipsDb,
+    globalThis.turso,
+    globalThis.client
+  ];
+  for (const c of candidates) {
+    if (c && typeof c.execute === "function") return c;
+  }
+  return null;
+}
+
+async function elipsEnsureSchemaV2(client) {
+  await client.execute(
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       username TEXT UNIQUE NOT NULL,
@@ -1306,15 +1327,15 @@ async function elipsEnsureSchema(dbClient) {
       created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   );
-  for (const colSql of [
+  for (const sql of [
     "ALTER TABLE users ADD COLUMN email TEXT",
     "ALTER TABLE users ADD COLUMN recovery_hash TEXT",
     "ALTER TABLE users ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP"
   ]) {
-    try { await dbClient.execute(colSql); } catch {}
+    try { await client.execute(sql); } catch {}
   }
 
-  await dbClient.execute(
+  await client.execute(
     CREATE TABLE IF NOT EXISTS entries (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -1326,36 +1347,54 @@ async function elipsEnsureSchema(dbClient) {
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP
     )
   );
-  for (const colSql of [
+  for (const sql of [
     "ALTER TABLE entries ADD COLUMN title TEXT DEFAULT ''",
     "ALTER TABLE entries ADD COLUMN mood TEXT DEFAULT ''",
     "ALTER TABLE entries ADD COLUMN entry_date TEXT DEFAULT ''",
     "ALTER TABLE entries ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP"
   ]) {
-    try { await dbClient.execute(colSql); } catch {}
+    try { await client.execute(sql); } catch {}
   }
 }
 
-function elipsResolveDb() {
-  if (typeof db !== "undefined" && db && typeof db.execute === "function") return db;
-  if (globalThis.__elipsDb && typeof globalThis.__elipsDb.execute === "function") return globalThis.__elipsDb;
-  return null;
-}
+function elipsAttachRoutes(targetApp) {
+  if (!targetApp || typeof targetApp.post !== "function") return;
 
-if (typeof app !== "undefined" && app && typeof app.post === "function") {
-  app.post("/api/auth/register", async (req, res) => {
+  targetApp.get("/api/turso-health", async (_req, res) => {
+    const client = elipsResolveDbV2();
+    const hasUrl = Boolean(process.env.TURSO_DATABASE_URL);
+    const hasToken = Boolean(process.env.TURSO_AUTH_TOKEN);
+    if (!client) {
+      return res.status(500).json({ ok: false, hasUrl, hasToken, error: "Client Turso tidak ditemukan di global scope" });
+    }
     try {
-      const client = elipsResolveDb();
-      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
-      await elipsEnsureSchema(client);
+      await elipsEnsureSchemaV2(client);
+      const u = await client.execute("SELECT COUNT(*) AS c FROM users");
+      const e = await client.execute("SELECT COUNT(*) AS c FROM entries");
+      return res.json({
+        ok: true,
+        hasUrl,
+        hasToken,
+        users: Number(u?.rows?.[0]?.c ?? 0),
+        entries: Number(e?.rows?.[0]?.c ?? 0)
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, hasUrl, hasToken, error: err?.message || String(err) });
+    }
+  });
+
+  targetApp.post("/api/auth/register", async (req, res) => {
+    try {
+      const client = elipsResolveDbV2();
+      if (!client) return res.status(500).json({ ok: false, error: "DB Turso belum terpasang" });
+      await elipsEnsureSchemaV2(client);
 
       const username = String(req.body?.username || "").trim().toLowerCase();
       const email = String(req.body?.email || "").trim().toLowerCase();
       const password = String(req.body?.password || "");
       const recovery = String(req.body?.recovery || req.body?.recoveryKey || "").trim();
-
       if (!username || password.length < 4) {
-        return res.status(400).json({ ok: false, error: "Username dan password minimal 4 karakter wajib diisi" });
+        return res.status(400).json({ ok: false, error: "Username & password min 4 karakter wajib diisi" });
       }
 
       const existing = await client.execute({
@@ -1367,8 +1406,8 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
       }
 
       const id = usr_;
-      const passwordHash = elipsHashPassword(password);
-      const recoveryHash = recovery ? elipsHashPassword(recovery) : null;
+      const passwordHash = elipsHashPasswordV2(password);
+      const recoveryHash = recovery ? elipsHashPasswordV2(recovery) : null;
       const createdAt = new Date().toISOString();
 
       await client.execute({
@@ -1376,68 +1415,55 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
         args: [id, username, email || null, passwordHash, recoveryHash, createdAt]
       });
 
-      elipsSetSessionCookie(res, id, username);
+      elipsSetSessionCookieV2(res, id, username);
       return res.json({ ok: true, user: { id, username, email: email || null, created_at: createdAt } });
     } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Gagal mendaftar ke Turso" });
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal daftar ke Turso" });
     }
   });
 
-  app.post("/api/auth/login", async (req, res) => {
+  targetApp.post("/api/auth/login", async (req, res) => {
     try {
-      const client = elipsResolveDb();
-      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
-      await elipsEnsureSchema(client);
+      const client = elipsResolveDbV2();
+      if (!client) return res.status(500).json({ ok: false, error: "DB Turso belum terpasang" });
+      await elipsEnsureSchemaV2(client);
 
       const identifier = String(req.body?.username || req.body?.email || "").trim().toLowerCase();
       const password = String(req.body?.password || "");
-      if (!identifier || !password) {
-        return res.status(400).json({ ok: false, error: "Username/email dan password wajib diisi" });
-      }
-
       const found = await client.execute({
         sql: "SELECT id, username, email, password_hash, created_at FROM users WHERE username = ? OR email = ? LIMIT 1",
         args: [identifier, identifier]
       });
       const row = found?.rows?.[0];
-      if (!row || !elipsVerifyPassword(password, row.password_hash)) {
+      if (!row || !elipsVerifyPasswordV2(password, row.password_hash)) {
         return res.status(401).json({ ok: false, error: "Akun atau password salah" });
       }
 
-      elipsSetSessionCookie(res, row.id, row.username);
+      elipsSetSessionCookieV2(res, row.id, row.username);
       return res.json({ ok: true, user: { id: row.id, username: row.username, email: row.email, created_at: row.created_at } });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err?.message || "Gagal login" });
     }
   });
 
-  app.post("/api/auth/verify-password", async (req, res) => {
+  targetApp.post("/api/auth/verify-password", async (req, res) => {
     try {
-      const client = elipsResolveDb();
-      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
-      await elipsEnsureSchema(client);
+      const client = elipsResolveDbV2();
+      if (!client) return res.status(500).json({ ok: false, error: "DB Turso belum terpasang" });
+      await elipsEnsureSchemaV2(client);
 
       const password = String(req.body?.password || "");
-      const session = elipsReadSession(req);
+      const session = elipsReadSessionV2(req);
       const username = String(req.body?.username || session?.username || "").trim().toLowerCase();
       if (!password) return res.status(400).json({ ok: false, error: "Password wajib diisi" });
 
-      let row = null;
-      if (session?.uid) {
-        const q = await client.execute({
-          sql: "SELECT id, username, password_hash FROM users WHERE id = ? LIMIT 1",
-          args: [session.uid]
-        });
-        row = q?.rows?.[0] || null;
-      } else if (username) {
-        const q = await client.execute({
-          sql: "SELECT id, username, password_hash FROM users WHERE username = ? LIMIT 1",
-          args: [username]
-        });
-        row = q?.rows?.[0] || null;
-      }
-
-      if (!row || !elipsVerifyPassword(password, row.password_hash)) {
+      const sql = session?.uid
+        ? "SELECT id, username, password_hash FROM users WHERE id = ? LIMIT 1"
+        : "SELECT id, username, password_hash FROM users WHERE username = ? LIMIT 1";
+      const args = session?.uid ? [session.uid] : [username];
+      const q = await client.execute({ sql, args });
+      const row = q?.rows?.[0];
+      if (!row || !elipsVerifyPasswordV2(password, row.password_hash)) {
         return res.status(401).json({ ok: false, error: "Password tidak cocok" });
       }
       return res.json({ ok: true, verified: true, username: row.username });
@@ -1446,39 +1472,20 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
     }
   });
 
-  app.get("/api/entries", async (req, res) => {
+  targetApp.post("/api/entries", async (req, res) => {
     try {
-      const client = elipsResolveDb();
-      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
-      await elipsEnsureSchema(client);
+      const client = elipsResolveDbV2();
+      if (!client) return res.status(500).json({ ok: false, error: "DB Turso belum terpasang" });
+      await elipsEnsureSchemaV2(client);
 
-      const session = elipsReadSession(req);
-      if (!session?.uid) return res.status(401).json({ ok: false, error: "Sesi belum login" });
-
-      const rows = await client.execute({
-        sql: "SELECT id, user_id, title, content, mood, entry_date, created_at, updated_at FROM entries WHERE user_id = ? ORDER BY created_at DESC",
-        args: [session.uid]
-      });
-      return res.json({ ok: true, entries: rows?.rows || [] });
-    } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Gagal memuat cerita" });
-    }
-  });
-
-  app.post("/api/entries", async (req, res) => {
-    try {
-      const client = elipsResolveDb();
-      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
-      await elipsEnsureSchema(client);
-
-      const session = elipsReadSession(req);
+      const session = elipsReadSessionV2(req);
       let userId = session?.uid || "";
+      const username = String(req.body?.username || session?.username || "tamu_elips").trim().toLowerCase() || "tamu_elips";
 
       if (!userId) {
-        const guestUser = String(req.body?.username || "tamu_elips").trim().toLowerCase() || "tamu_elips";
         const found = await client.execute({
           sql: "SELECT id FROM users WHERE username = ? LIMIT 1",
-          args: [guestUser]
+          args: [username]
         });
         if (found?.rows?.[0]?.id) {
           userId = found.rows[0].id;
@@ -1486,7 +1493,7 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
           userId = usr_;
           await client.execute({
             sql: "INSERT INTO users (id, username, email, password_hash, recovery_hash, created_at) VALUES (?, ?, NULL, ?, NULL, ?)",
-            args: [userId, guestUser, elipsHashPassword(crypto.randomBytes(12).toString("hex")), new Date().toISOString()]
+            args: [userId, username, elipsHashPasswordV2(crypto.randomBytes(12).toString("hex")), new Date().toISOString()]
           });
         }
       }
@@ -1498,9 +1505,7 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
       const entryDate = String(req.body?.entry_date || req.body?.date || new Date().toISOString().slice(0, 10));
       const now = new Date().toISOString();
 
-      if (!content) {
-        return res.status(400).json({ ok: false, error: "Isi cerita tidak boleh kosong" });
-      }
+      if (!content) return res.status(400).json({ ok: false, error: "Isi cerita kosong" });
 
       await client.execute({
         sql: INSERT INTO entries (id, user_id, title, content, mood, entry_date, created_at, updated_at)
@@ -1514,13 +1519,21 @@ if (typeof app !== "undefined" && app && typeof app.post === "function") {
         args: [id, userId, title, content, mood, entryDate, now, now]
       });
 
-      return res.json({
-        ok: true,
-        entry: { id, user_id: userId, title, content, mood, entry_date: entryDate, created_at: now, updated_at: now }
-      });
+      return res.json({ ok: true, entry: { id, user_id: userId, title, content, mood, entry_date: entryDate, created_at: now } });
     } catch (err) {
-      return res.status(500).json({ ok: false, error: err?.message || "Gagal menyimpan cerita ke Turso" });
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal insert entries ke Turso" });
     }
   });
 }
 
+if (typeof globalThis.app !== "undefined") elipsAttachRoutes(globalThis.app);
+globalThis.elipsAttachRoutes = elipsAttachRoutes;
+// === END ELIPS_TURSO_SYNC_PATCH_V2 ===
+// === ELIPS_ATTACH_ROUTES_CALL ===
+if (typeof app !== "undefined" && app) {
+  globalThis.app = app;
+  if (typeof globalThis.elipsAttachRoutes === "function" && !app.__elipsRoutesAttached) {
+    app.__elipsRoutesAttached = true;
+    globalThis.elipsAttachRoutes(app);
+  }
+}
