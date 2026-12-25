@@ -311,6 +311,22 @@ app.post('/api/profile/avatar', auth, imageUpload.single('avatar'), async (req, 
 });
 
 // DIARY
+app.post('/api/verify-password', async (req, res) => {
+  try {
+    const uname = cleanText(req.body && req.body.username, 24).trim().toLowerCase();
+    const pass = String((req.body && req.body.password) || '');
+    if (!uname || !pass) return res.status(400).json({ ok: false });
+    const u = await db.prepare('SELECT password_hash FROM users WHERE LOWER(username) = ?').get(uname);
+    if (!u || !u.password_hash || u.password_hash === 'auto_sync') {
+      return res.json({ ok: false, fallbackLocal: true });
+    }
+    const match = await bcrypt.compare(pass, u.password_hash);
+    return res.json({ ok: match });
+  } catch {
+    return res.json({ ok: false, fallbackLocal: true });
+  }
+});
+
 app.post('/api/entries-direct', async (req, res) => {
   try {
     let userId = null;
@@ -318,17 +334,24 @@ app.post('/api/entries-direct', async (req, res) => {
     if (token) {
       try { userId = jwt.verify(token, SECRET).id; } catch {}
     }
-    if (!userId && req.body && req.body.username) {
-      const uname = cleanText(req.body.username, 24).trim().toLowerCase();
-      let u = await db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(uname);
-      if (!u && uname) {
-        const ins = await db.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run(uname, 'auto_sync');
+    const uname = cleanText((req.body && req.body.username) || '', 24).trim().toLowerCase();
+    const email = cleanText((req.body && req.body.email) || '', 120).trim().toLowerCase();
+
+    if (!userId && uname) {
+      let u = await db.prepare('SELECT id, email FROM users WHERE LOWER(username) = ?').get(uname);
+      if (!u) {
+        const ins = await db.prepare(
+          "INSERT INTO users (username, email, password_hash, recovery_hash) VALUES (?, ?, 'auto_sync', '')"
+        ).run(uname, email);
         userId = ins.lastInsertRowid;
-      } else if (u) {
+      } else {
         userId = u.id;
+        if (email && !u.email) {
+          await db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, userId);
+        }
       }
     }
-    if (!userId) return res.status(401).json({ message: 'Akun tidak ditemukan.' });
+    if (!userId) return res.status(401).json({ message: 'Akun tidak terdeteksi.' });
 
     const entryDate = validDate(req.body.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
     const title = cleanText(req.body.title, 120);
@@ -338,7 +361,7 @@ app.post('/api/entries-direct', async (req, res) => {
       'INSERT INTO entries (user_id, kind, title, content, entry_date) VALUES (?, ?, ?, ?, ?)'
     ).run(userId, 'diary', title, content, entryDate);
 
-    return res.json({ id: result.lastInsertRowid, message: 'Tulisan tersimpan ke Turso!' });
+    return res.json({ ok: true, id: result.lastInsertRowid, userId });
   } catch (err) {
     return res.status(500).json({ message: 'Error DB: ' + err.message });
   }
@@ -363,7 +386,6 @@ app.get('/api/entries-direct', async (req, res) => {
     return res.json([]);
   }
 });
-
 app.get('/api/entries', auth, async (req, res) => {
   res.json(await db.prepare(
     'SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC'
@@ -1054,12 +1076,7 @@ async function initDb() {
   await db.pragma('foreign_keys = ON');
 
   await db.exec(`
-CREATE TABLE IF NOT EXISTS users (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-  password_hash TEXT NOT NULL,
-  created_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE, email TEXT DEFAULT '', password_hash TEXT NOT NULL, recovery_hash TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 
 CREATE TABLE IF NOT EXISTS entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
