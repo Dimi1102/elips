@@ -1529,11 +1529,4 @@ function elipsAttachRoutes(targetApp) {
 if (typeof globalThis.app !== "undefined") elipsAttachRoutes(globalThis.app);
 globalThis.elipsAttachRoutes = elipsAttachRoutes;
 // === END ELIPS_TURSO_SYNC_PATCH_V2 ===
-// === ELIPS_ATTACH_ROUTES_CALL ===
-if (typeof app !== "undefined" && app) {
-  globalThis.app = app;
-  if (typeof globalThis.elipsAttachRoutes === "function" && !app.__elipsRoutesAttached) {
-    app.__elipsRoutesAttached = true;
-    globalThis.elipsAttachRoutes(app);
-  }
-}
+
