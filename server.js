@@ -1,4 +1,4 @@
-require('dotenv').config();
+﻿require('dotenv').config();
 
 const express = require('express');
 const path = require('path');
@@ -327,64 +327,53 @@ app.post('/api/verify-password', async (req, res) => {
   }
 });
 
+app.post('/api/verify-password', async (req, res) => {
+  try {
+    const uname = cleanText(req.body && req.body.username, 24).trim().toLowerCase();
+    const pass = String((req.body && req.body.password) || '');
+    if (!uname || !pass) return res.status(400).json({ ok: false });
+    const u = await db.prepare('SELECT password_hash FROM users WHERE LOWER(username) = ?').get(uname);
+    if (!u || !u.password_hash || u.password_hash === 'auto_sync') return res.json({ ok: false, fallbackLocal: true });
+    return res.json({ ok: await bcrypt.compare(pass, u.password_hash) });
+  } catch { return res.json({ ok: false, fallbackLocal: true }); }
+});
+
 app.post('/api/entries-direct', async (req, res) => {
   try {
     let userId = null;
     const token = req.cookies && req.cookies.elips_session;
-    if (token) {
-      try { userId = jwt.verify(token, SECRET).id; } catch {}
-    }
+    if (token) { try { userId = jwt.verify(token, SECRET).id; } catch {} }
     const uname = cleanText((req.body && req.body.username) || '', 24).trim().toLowerCase();
     const email = cleanText((req.body && req.body.email) || '', 120).trim().toLowerCase();
-
     if (!userId && uname) {
       let u = await db.prepare('SELECT id, email FROM users WHERE LOWER(username) = ?').get(uname);
       if (!u) {
-        const ins = await db.prepare(
-          "INSERT INTO users (username, email, password_hash, recovery_hash) VALUES (?, ?, 'auto_sync', '')"
-        ).run(uname, email);
+        const ins = await db.prepare("INSERT INTO users (username, email, password_hash, recovery_hash) VALUES (?, ?, 'auto_sync', '')").run(uname, email);
         userId = ins.lastInsertRowid;
       } else {
         userId = u.id;
-        if (email && !u.email) {
-          await db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, userId);
-        }
+        if (email && !u.email) await db.prepare('UPDATE users SET email = ? WHERE id = ?').run(email, userId);
       }
     }
     if (!userId) return res.status(401).json({ message: 'Akun tidak terdeteksi.' });
-
     const entryDate = validDate(req.body.entry_date) ? req.body.entry_date : new Date().toISOString().slice(0, 10);
-    const title = cleanText(req.body.title, 120);
-    const content = cleanText(req.body.content, 20000);
-
-    const result = await db.prepare(
-      'INSERT INTO entries (user_id, kind, title, content, entry_date) VALUES (?, ?, ?, ?, ?)'
-    ).run(userId, 'diary', title, content, entryDate);
-
+    const result = await db.prepare('INSERT INTO entries (user_id, kind, title, content, entry_date) VALUES (?, ?, ?, ?, ?)').run(userId, 'diary', cleanText(req.body.title, 120), cleanText(req.body.content, 20000), entryDate);
     return res.json({ ok: true, id: result.lastInsertRowid, userId });
-  } catch (err) {
-    return res.status(500).json({ message: 'Error DB: ' + err.message });
-  }
+  } catch (err) { return res.status(500).json({ message: 'Error DB: ' + err.message }); }
 });
 
 app.get('/api/entries-direct', async (req, res) => {
   try {
     let userId = null;
     const token = req.cookies && req.cookies.elips_session;
-    if (token) {
-      try { userId = jwt.verify(token, SECRET).id; } catch {}
-    }
+    if (token) { try { userId = jwt.verify(token, SECRET).id; } catch {} }
     if (!userId && req.query && req.query.username) {
-      const uname = cleanText(req.query.username, 24).trim().toLowerCase();
-      const u = await db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(uname);
+      const u = await db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(cleanText(req.query.username, 24).trim().toLowerCase());
       if (u) userId = u.id;
     }
-    if (!userId) return res.json([]);
-    const rows = await db.prepare('SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC').all(userId);
-    return res.json(rows);
-  } catch {
-    return res.json([]);
-  }
+    if (!userId) return res.json(new Array());
+    return res.json(await db.prepare('SELECT * FROM entries WHERE user_id = ? ORDER BY entry_date DESC, id DESC').all(userId));
+  } catch { return res.json(new Array()); }
 });
 app.get('/api/entries', auth, async (req, res) => {
   res.json(await db.prepare(
@@ -1234,4 +1223,304 @@ module.exports = app;
 
 
 
+
+
+// === ELIPS_TURSO_SYNC_PATCH_V1 ===
+import crypto from "crypto";
+
+function elipsHashPassword(password, salt = crypto.randomBytes(16).toString("hex")) {
+  const derived = crypto.scryptSync(String(password || ""), salt, 64).toString("hex");
+  return ${salt}:;
+}
+
+function elipsVerifyPassword(password, storedHash) {
+  if (!storedHash || !password) return false;
+  const raw = String(storedHash);
+  if (raw.includes(":")) {
+    const [salt, expected] = raw.split(":");
+    if (!salt || !expected) return false;
+    const actualBuf = crypto.scryptSync(String(password), salt, 64);
+    const expectedBuf = Buffer.from(expected, "hex");
+    if (actualBuf.length !== expectedBuf.length) return false;
+    return crypto.timingSafeEqual(actualBuf, expectedBuf);
+  }
+  const sha = crypto.createHash("sha256").update(String(password)).digest("hex");
+  return sha === raw;
+}
+
+function elipsSignToken(payload) {
+  const secret = process.env.JWT_SECRET || "elips-dev-secret-change-me";
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  return ${body}.;
+}
+
+function elipsVerifyToken(token) {
+  if (!token) return null;
+  const secret = process.env.JWT_SECRET || "elips-dev-secret-change-me";
+  const parts = String(token).split(".");
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts;
+  const expected = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    if (parsed.exp && Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function elipsReadSession(req) {
+  const cookieHeader = req.headers?.cookie || "";
+  const match = cookieHeader.match(/(?:^|;\s*)elips_session=([^;]+)/);
+  if (!match) return null;
+  return elipsVerifyToken(decodeURIComponent(match[1]));
+}
+
+function elipsSetSessionCookie(res, userId, username) {
+  const token = elipsSignToken({
+    uid: userId,
+    username,
+    exp: Date.now() + 1000 * 60 * 60 * 24 * 14
+  });
+  const secure = process.env.NODE_ENV === "production" || Boolean(process.env.VERCEL);
+  res.setHeader(
+    "Set-Cookie",
+    elips_session=; HttpOnly; Path=/; SameSite=Lax; Max-Age=
+  );
+}
+
+async function elipsEnsureSchema(dbClient) {
+  if (!dbClient || typeof dbClient.execute !== "function") return;
+  await dbClient.execute(
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT UNIQUE NOT NULL,
+      email TEXT,
+      password_hash TEXT NOT NULL,
+      recovery_hash TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  );
+  for (const colSql of [
+    "ALTER TABLE users ADD COLUMN email TEXT",
+    "ALTER TABLE users ADD COLUMN recovery_hash TEXT",
+    "ALTER TABLE users ADD COLUMN created_at TEXT DEFAULT CURRENT_TIMESTAMP"
+  ]) {
+    try { await dbClient.execute(colSql); } catch {}
+  }
+
+  await dbClient.execute(
+    CREATE TABLE IF NOT EXISTS entries (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      title TEXT DEFAULT '',
+      content TEXT NOT NULL,
+      mood TEXT DEFAULT '',
+      entry_date TEXT DEFAULT '',
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  );
+  for (const colSql of [
+    "ALTER TABLE entries ADD COLUMN title TEXT DEFAULT ''",
+    "ALTER TABLE entries ADD COLUMN mood TEXT DEFAULT ''",
+    "ALTER TABLE entries ADD COLUMN entry_date TEXT DEFAULT ''",
+    "ALTER TABLE entries ADD COLUMN updated_at TEXT DEFAULT CURRENT_TIMESTAMP"
+  ]) {
+    try { await dbClient.execute(colSql); } catch {}
+  }
+}
+
+function elipsResolveDb() {
+  if (typeof db !== "undefined" && db && typeof db.execute === "function") return db;
+  if (globalThis.__elipsDb && typeof globalThis.__elipsDb.execute === "function") return globalThis.__elipsDb;
+  return null;
+}
+
+if (typeof app !== "undefined" && app && typeof app.post === "function") {
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const client = elipsResolveDb();
+      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
+      await elipsEnsureSchema(client);
+
+      const username = String(req.body?.username || "").trim().toLowerCase();
+      const email = String(req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      const recovery = String(req.body?.recovery || req.body?.recoveryKey || "").trim();
+
+      if (!username || password.length < 4) {
+        return res.status(400).json({ ok: false, error: "Username dan password minimal 4 karakter wajib diisi" });
+      }
+
+      const existing = await client.execute({
+        sql: "SELECT id FROM users WHERE username = ? OR (? != '' AND email = ?) LIMIT 1",
+        args: [username, email, email]
+      });
+      if (existing?.rows?.length) {
+        return res.status(409).json({ ok: false, error: "Username atau email sudah terdaftar" });
+      }
+
+      const id = usr_;
+      const passwordHash = elipsHashPassword(password);
+      const recoveryHash = recovery ? elipsHashPassword(recovery) : null;
+      const createdAt = new Date().toISOString();
+
+      await client.execute({
+        sql: "INSERT INTO users (id, username, email, password_hash, recovery_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        args: [id, username, email || null, passwordHash, recoveryHash, createdAt]
+      });
+
+      elipsSetSessionCookie(res, id, username);
+      return res.json({ ok: true, user: { id, username, email: email || null, created_at: createdAt } });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal mendaftar ke Turso" });
+    }
+  });
+
+  app.post("/api/auth/login", async (req, res) => {
+    try {
+      const client = elipsResolveDb();
+      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
+      await elipsEnsureSchema(client);
+
+      const identifier = String(req.body?.username || req.body?.email || "").trim().toLowerCase();
+      const password = String(req.body?.password || "");
+      if (!identifier || !password) {
+        return res.status(400).json({ ok: false, error: "Username/email dan password wajib diisi" });
+      }
+
+      const found = await client.execute({
+        sql: "SELECT id, username, email, password_hash, created_at FROM users WHERE username = ? OR email = ? LIMIT 1",
+        args: [identifier, identifier]
+      });
+      const row = found?.rows?.[0];
+      if (!row || !elipsVerifyPassword(password, row.password_hash)) {
+        return res.status(401).json({ ok: false, error: "Akun atau password salah" });
+      }
+
+      elipsSetSessionCookie(res, row.id, row.username);
+      return res.json({ ok: true, user: { id: row.id, username: row.username, email: row.email, created_at: row.created_at } });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal login" });
+    }
+  });
+
+  app.post("/api/auth/verify-password", async (req, res) => {
+    try {
+      const client = elipsResolveDb();
+      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
+      await elipsEnsureSchema(client);
+
+      const password = String(req.body?.password || "");
+      const session = elipsReadSession(req);
+      const username = String(req.body?.username || session?.username || "").trim().toLowerCase();
+      if (!password) return res.status(400).json({ ok: false, error: "Password wajib diisi" });
+
+      let row = null;
+      if (session?.uid) {
+        const q = await client.execute({
+          sql: "SELECT id, username, password_hash FROM users WHERE id = ? LIMIT 1",
+          args: [session.uid]
+        });
+        row = q?.rows?.[0] || null;
+      } else if (username) {
+        const q = await client.execute({
+          sql: "SELECT id, username, password_hash FROM users WHERE username = ? LIMIT 1",
+          args: [username]
+        });
+        row = q?.rows?.[0] || null;
+      }
+
+      if (!row || !elipsVerifyPassword(password, row.password_hash)) {
+        return res.status(401).json({ ok: false, error: "Password tidak cocok" });
+      }
+      return res.json({ ok: true, verified: true, username: row.username });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal verifikasi password" });
+    }
+  });
+
+  app.get("/api/entries", async (req, res) => {
+    try {
+      const client = elipsResolveDb();
+      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
+      await elipsEnsureSchema(client);
+
+      const session = elipsReadSession(req);
+      if (!session?.uid) return res.status(401).json({ ok: false, error: "Sesi belum login" });
+
+      const rows = await client.execute({
+        sql: "SELECT id, user_id, title, content, mood, entry_date, created_at, updated_at FROM entries WHERE user_id = ? ORDER BY created_at DESC",
+        args: [session.uid]
+      });
+      return res.json({ ok: true, entries: rows?.rows || [] });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal memuat cerita" });
+    }
+  });
+
+  app.post("/api/entries", async (req, res) => {
+    try {
+      const client = elipsResolveDb();
+      if (!client) return res.status(500).json({ ok: false, error: "Database Turso belum terhubung" });
+      await elipsEnsureSchema(client);
+
+      const session = elipsReadSession(req);
+      let userId = session?.uid || "";
+
+      if (!userId) {
+        const guestUser = String(req.body?.username || "tamu_elips").trim().toLowerCase() || "tamu_elips";
+        const found = await client.execute({
+          sql: "SELECT id FROM users WHERE username = ? LIMIT 1",
+          args: [guestUser]
+        });
+        if (found?.rows?.[0]?.id) {
+          userId = found.rows[0].id;
+        } else {
+          userId = usr_;
+          await client.execute({
+            sql: "INSERT INTO users (id, username, email, password_hash, recovery_hash, created_at) VALUES (?, ?, NULL, ?, NULL, ?)",
+            args: [userId, guestUser, elipsHashPassword(crypto.randomBytes(12).toString("hex")), new Date().toISOString()]
+          });
+        }
+      }
+
+      const id = String(req.body?.id || ent_);
+      const title = String(req.body?.title || "Cerita Tanpa Judul").trim();
+      const content = String(req.body?.content || "").trim();
+      const mood = String(req.body?.mood || "").trim();
+      const entryDate = String(req.body?.entry_date || req.body?.date || new Date().toISOString().slice(0, 10));
+      const now = new Date().toISOString();
+
+      if (!content) {
+        return res.status(400).json({ ok: false, error: "Isi cerita tidak boleh kosong" });
+      }
+
+      await client.execute({
+        sql: INSERT INTO entries (id, user_id, title, content, mood, entry_date, created_at, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                content = excluded.content,
+                mood = excluded.mood,
+                entry_date = excluded.entry_date,
+                updated_at = excluded.updated_at,
+        args: [id, userId, title, content, mood, entryDate, now, now]
+      });
+
+      return res.json({
+        ok: true,
+        entry: { id, user_id: userId, title, content, mood, entry_date: entryDate, created_at: now, updated_at: now }
+      });
+    } catch (err) {
+      return res.status(500).json({ ok: false, error: err?.message || "Gagal menyimpan cerita ke Turso" });
+    }
+  });
+}
 
